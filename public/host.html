@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>主催 - クイズ</title>
+<script src="/config.js"></script>
+<style>
+  :root { --accent:#ff5a5f; --line:#e6e8eb; --sub:#7a808a; --c1:#e8424f; --c2:#2f7de1; --c3:#e9a321; --c4:#2aa876; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#f6f7f9; color:#1f2328; font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif; font-size:15px; }
+  header { position:sticky; top:0; z-index:5; background:#fff; border-bottom:1px solid var(--line); padding:10px 16px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header b { font-size:16px; }
+  .stat { color:var(--sub); }
+  .stat strong { color:#1f2328; font-size:17px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#2aa876; margin-right:6px; }
+  .dot.off { background:#c9ccd1; }
+  nav { display:flex; gap:4px; overflow-x:auto; background:#fff; border-bottom:1px solid var(--line); padding:0 10px; position:sticky; top:49px; z-index:4; }
+  nav button { background:none; border:0; padding:12px 12px; font:inherit; color:var(--sub); border-bottom:3px solid transparent; cursor:pointer; white-space:nowrap; }
+  nav button.on { color:#1f2328; font-weight:700; border-color:var(--accent); }
+  main { max-width:980px; margin:0 auto; padding:16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; grid-template-columns: 1.3fr 1fr; gap:14px; }
+  @media (max-width:760px) { .grid { grid-template-columns:1fr; } header { top:0; } nav { top:auto; position:static; } }
+  button.b { font:inherit; border:1px solid var(--line); background:#fff; padding:10px 14px; border-radius:10px; cursor:pointer; position:relative; overflow:hidden; }
+  button.b:hover { background:#f2f3f5; }
+  button.b:disabled { opacity:.4; cursor:default; }
+  button.primary { width:100%; background:var(--accent); color:#fff; border:0; font-size:20px; font-weight:800; padding:20px; border-radius:14px; }
+  button.primary:hover { background:var(--accent); filter:brightness(.95); }
+  button.danger { color:#c62828; border-color:#f3c7c7; }
+  button.hold::after { content:""; position:absolute; left:0; bottom:0; height:4px; width:0; background:currentColor; opacity:.5; }
+  button.hold.holding::after { width:100%; transition:width var(--hold,900ms) linear; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .seg button { font:inherit; border:0; background:#fff; padding:9px 12px; cursor:pointer; }
+  .seg button.on { background:#1f2328; color:#fff; }
+  select, input[type=text], input[type=number], input[type=url], textarea { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  textarea { width:100%; min-height:140px; font-family:ui-monospace,Menlo,monospace; font-size:13px; }
+  .label { color:var(--sub); font-size:13px; margin-bottom:6px; }
+  .phase { display:inline-block; padding:3px 10px; border-radius:999px; background:#1f2328; color:#fff; font-size:13px; }
+  .qtext { font-size:20px; font-weight:700; line-height:1.5; white-space:pre-wrap; margin:6px 0 12px; }
+  .opt { display:flex; align-items:center; gap:10px; margin:6px 0; }
+  .opt .sw { width:14px; height:14px; border-radius:4px; flex:none; }
+  .opt .tx { flex:1; }
+  .opt.ok .tx { font-weight:800; }
+  .opt .bar { flex:1.2; height:10px; background:#eef0f2; border-radius:5px; overflow:hidden; }
+  .opt .bar i { display:block; height:100%; }
+  .opt .ct { width:3.5em; text-align:right; font-variant-numeric:tabular-nums; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--sub); font-weight:500; font-size:13px; }
+  td input[type=text] { width:100%; max-width:200px; padding:6px 8px; }
+  .muted { color:var(--sub); }
+  .big-time { font-size:28px; font-weight:800; font-variant-numeric:tabular-nums; }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1f2328; color:#fff; padding:10px 16px; border-radius:10px; display:none; z-index:10; white-space:pre-wrap; max-width:90vw; }
+  .login { max-width:340px; margin:80px auto; text-align:center; }
+  .login input { width:100%; margin:12px 0; text-align:center; font-size:18px; }
+  .devgrid { display:grid; grid-template-columns: 200px 1fr; gap:8px 12px; align-items:center; }
+  .devgrid input[type=text] { width:100%; }
+  .numgrid { display:flex; flex-wrap:wrap; gap:8px; }
+  .numgrid span { background:#f2f3f5; border-radius:8px; padding:6px 10px; }
+  .hint { font-size:13px; color:var(--sub); line-height:1.6; }
+  code { background:#f2f3f5; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="toast"></div>
+<script>
+let key = localStorage.getItem("hostKey") || "";
+let V = null, CFG = { texts: {}, style: {} }, tab = localStorage.getItem("hostTab") || "run";
+let ws, retry = 0, online = false, clockOffset = 0, tickIv = null, preview = null;
+let topN = 5;
+const root = document.getElementById("root");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const PH = { lobby: "待機中", question: "問題を表示中", answering: "回答受付中", closed: "締め切り", reveal: "答え合わせ", ranking: "順位発表", number: "数字の受付中" };
+const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
+
+function toast(m) { const el = document.getElementById("toast"); el.textContent = m; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => (el.style.display = "none"), 2600); }
+
+async function login(k) {
+  const r = await fetch("/api/check", { headers: { "x-key": k } });
+  if (!r.ok) return false;
+  key = k; localStorage.setItem("hostKey", k); connect(); return true;
+}
+function showLogin(msg = "") {
+  root.innerHTML = `<div class="login card"><b>主催画面</b><input type="password" id="k" placeholder="合言葉"><button class="b primary" id="go" style="font-size:16px;padding:12px">入る</button><div class="muted" style="margin-top:10px">${esc(msg)}</div></div>`;
+  const go = async () => { if (!(await login(document.getElementById("k").value))) showLogin("合言葉が違います"); };
+  document.getElementById("go").onclick = go;
+  document.getElementById("k").onkeydown = (e) => e.key === "Enter" && go();
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws?role=host&key=${encodeURIComponent(key)}`);
+  ws.onopen = () => { retry = 0; online = true; ws.send(JSON.stringify({ type: "hello" })); };
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  ws.onclose = () => { online = false; render(); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
+}
+function cmd(action, extra = {}) {
+  if (!ws || ws.readyState !== 1) return toast("つながっていません");
+  ws.send(JSON.stringify({ type: "cmd", action, ...extra }));
+}
+function onMsg(m) {
+  if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); render(); }
+  else if (m.type === "toast") toast(m.message);
+  else if (m.type === "error") toast(m.message);
+  else if (m.type === "preview") { preview = m; render(); }
+}
+
+// ---- 長押しボタン ----
+function bindHold(el, fn, ms = 900) {
+  let t;
+  el.style.setProperty("--hold", ms + "ms");
+  const start = (e) => { e.preventDefault(); el.classList.add("holding"); t = setTimeout(() => { el.classList.remove("holding"); fn(); }, ms); };
+  const stop = () => { clearTimeout(t); el.classList.remove("holding"); };
+  el.addEventListener("pointerdown", start);
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => el.addEventListener(ev, stop));
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+function render() {
+  if (!V) { root.innerHTML = `<div class="login muted">接続中…</div>`; return; }
+  const s = V.state, total = V.players.length, on = V.players.filter((p) => p.online).length;
+  // 入力中の欄は再描画で消さない
+  const active = document.activeElement;
+  if (active && root.contains(active) && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.type !== "button"))) {
+    updateLive(); return;
+  }
+  const tabs = [["run", "進行"], ["questions", "問題"], ["players", "参加者"], ["numbers", "数字"], ["dev", "開発モード"], ["reset", "リセット"]];
+  root.innerHTML = `
+  <header><b>主催</b><span class="phase">${PH[s.phase] || s.phase}</span>
+    <span class="stat">参加 <strong id="h-total">${total}</strong>人（接続中 <span id="h-on">${on}</span>）</span>
+    <span class="stat" style="margin-left:auto"><span class="dot ${online ? "" : "off"}"></span>${online ? "接続OK" : "再接続中…"}</span></header>
+  <nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</nav>
+  <main id="main"></main>`;
+  root.querySelectorAll("nav button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; localStorage.setItem("hostTab", tab); render(); }));
+  ({ run: renderRun, questions: renderQuestions, players: renderPlayers, numbers: renderNumbers, dev: renderDev, reset: renderReset })[tab]();
+}
+
+function updateLive() {
+  const el = (id) => document.getElementById(id);
+  if (el("h-total")) el("h-total").textContent = V.players.length;
+  if (el("h-on")) el("h-on").textContent = V.players.filter((p) => p.online).length;
+}
+
+// ---- 進行 ----
+function primaryAction() {
+  const s = V.state, n = V.questions.length, next = s.qi + 1;
+  const nextQ = next < n ? [`第${next + 1}問を出す`, () => cmd("showQuestion", { qi: next })] : null;
+  switch (s.phase) {
+    case "lobby": return nextQ || (n ? ["順位を出す", () => cmd("ranking", { top: topN })] : ["まず「問題」タブで問題を読み込んでください", null]);
+    case "question": return ["選択肢を出す（回答スタート）", () => cmd("open")];
+    case "answering": return ["締め切る", () => cmd("close")];
+    case "closed": return ["答え合わせ", () => cmd("reveal")];
+    case "reveal": return nextQ || ["順位を出す", () => cmd("ranking", { top: topN })];
+    case "ranking": return nextQ || ["待機画面に戻す", () => cmd("lobby")];
+    case "number": return ["数字の受付を終えて待機画面へ", () => cmd("lobby")];
+  }
+}
+
+function renderRun() {
+  const s = V.state, q = V.questions[s.qi];
+  const [label, fn] = primaryAction();
+  const showQ = q && ["question", "answering", "closed", "reveal"].includes(s.phase);
+  const totalAns = V.counts.reduce((a, b) => a + b, 0) || 1;
+  const main = document.getElementById("main");
+  main.innerHTML = `
+  <div class="grid">
+    <div>
+      <div class="card">
+        ${showQ ? `<div class="row"><b>第${s.qi + 1}問</b><span class="muted">/ 全${V.questions.length}問　${q.speed ? "早押し" : "通常"}・${q.points}点</span></div>
+          <div class="qtext">${esc(q.text) || '<span class="muted">（問題文なし）</span>'}</div>
+          ${q.choices.map((c, i) => `<div class="opt ${i === q.answer ? "ok" : ""}"><span class="sw" style="background:${COLORS[i]}"></span><span class="tx">${esc(c)}${i === q.answer ? "　✔正解" : ""}</span>
+            <span class="bar"><i style="width:${(V.counts[i] / totalAns) * 100}%;background:${COLORS[i]}"></i></span><span class="ct">${V.counts[i]}</span></div>`).join("")}
+          <div class="row" style="margin-top:10px"><span>回答 <b id="ansc">${V.answeredCount}</b> / 接続中 ${V.players.filter((p) => p.online).length}人</span>
+          ${s.phase === "answering" && s.deadline ? `<span style="margin-left:auto" class="big-time" id="cd"></span>` : ""}</div>`
+        : `<div class="muted">${s.phase === "ranking" ? "順位を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "number" ? "参加者が数字を送信できます。「数字」タブで確認できます。" : "参加者は待機画面です。"}</div>`}
+      </div>
+      <button class="b primary" id="primary" ${fn ? "" : "disabled"}>${esc(label)}</button>
+      <div class="row" style="margin-top:12px">
+        <button class="b" id="undo" ${V.canUndo ? "" : "disabled"}>↶ 1つ戻す（取り消し）</button>
+        ${s.phase === "answering" ? "" : `<button class="b" id="lobby">待機画面に戻す</button>`}
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="label">スマホの表示</div>
+        <div class="seg" id="mode"><button data-m="full" class="${s.mode === "full" ? "on" : ""}">問題文＋選択肢</button><button data-m="buttons" class="${s.mode === "buttons" ? "on" : ""}">ボタンのみ</button></div>
+        <div class="label" style="margin-top:14px">制限時間（次に回答を開くとき）</div>
+        <select id="timer">${[0, 5, 10, 15, 20, 30, 45, 60].map((x) => `<option value="${x}" ${s.timer === x ? "selected" : ""}>${x ? x + "秒" : "なし（手動で締める）"}</option>`).join("")}</select>
+      </div>
+      <div class="card">
+        <div class="label">問題を選んで出す</div>
+        <div class="row"><select id="pick" style="flex:1;min-width:0">${V.questions.map((qq, i) => `<option value="${i}" ${i === Math.min(s.qi + 1, V.questions.length - 1) ? "selected" : ""}>第${i + 1}問 ${esc(qq.text).slice(0, 24)}</option>`).join("")}</select>
+        <button class="b" id="pickgo" ${V.questions.length ? "" : "disabled"}>出す</button></div>
+      </div>
+      <div class="card">
+        <div class="label">順位発表</div>
+        <div class="row">上位 <input type="number" id="topn" value="${topN}" min="1" max="50" style="width:70px"> 人 <button class="b" id="rank">順位を出す</button></div>
+      </div>
+      <div class="card">
+        <div class="label">来て欲しい数字</div>
+        <button class="b" id="num" ${s.phase === "number" ? "disabled" : ""}>数字の受付を始める</button>
+      </div>
+    </div>
+  </div>`;
+  const $ = (id) => document.getElementById(id);
+  if (fn) $("primary").onclick = fn;
+  $("undo").onclick = () => cmd("undo");
+  if ($("lobby")) $("lobby").onclick = () => cmd("lobby");
+  $("mode").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mode", { mode: b.dataset.m })));
+  $("timer").onchange = (e) => cmd("timer", { sec: +e.target.value });
+  $("pickgo").onclick = () => cmd("showQuestion", { qi: +$("pick").value });
+  $("topn").onchange = (e) => (topN = Math.max(1, +e.target.value || 5));
+  $("rank").onclick = () => cmd("ranking", { top: topN });
+  $("num").onclick = () => cmd("number");
+  clearInterval(tickIv);
+  if ($("cd")) {
+    const tick = () => { const left = Math.max(0, Math.ceil((s.deadline - Date.now() - clockOffset) / 1000)); if ($("cd")) $("cd").textContent = `残り ${left}秒`; };
+    tick(); tickIv = setInterval(tick, 250);
+  }
+}
+
+// ---- 問題 ----
+function renderQuestions() {
+  const main = document.getElementById("main");
+  const list = preview ? preview.questions : V.questions;
+  main.innerHTML = `
+  <div class="card">
+    <div class="label">スプレッドシートから読み込む</div>
+    <div class="hint">Googleスプレッドシートで <b>ファイル → 共有 → ウェブに公開 → CSV</b> を選んで出たURLを貼るか、表の範囲をコピーして下の欄に貼り付けてください。<br>
+    列の順番: <code>種類</code> <code>問題文</code> <code>選択肢1〜4</code> <code>正解</code> <code>配点</code> <code>採点</code>
+    （種類=4択/3択/2択/○×、正解=番号か選択肢の文字、配点は空なら1000、採点に「早押し」と書くと速いほど高得点）
+    <a href="/sample-questions.csv" download>見本のCSV</a></div>
+    <div class="row" style="margin-top:10px"><input type="url" id="url" placeholder="https://docs.google.com/spreadsheets/…/pub?output=csv" style="flex:1;min-width:0" value="${esc(localStorage.getItem("sheetUrl") || "")}"></div>
+    <textarea id="paste" placeholder="ここに表を貼り付けてもOK" style="margin-top:8px"></textarea>
+    <div class="row" style="margin-top:8px"><button class="b" id="check">中身を確認</button>
+      ${preview ? `<button class="b hold" id="apply">長押しで読み込む（${preview.questions.length}問）</button><button class="b" id="cancel">やめる</button>` : ""}</div>
+    ${preview && preview.errors.length ? `<div style="color:#c62828;margin-top:8px;white-space:pre-wrap">${esc(preview.errors.join("\n"))}</div>` : ""}
+    ${preview ? `<div class="hint" style="margin-top:6px">読み込むと、今の回答と点数はリセットされます（参加者はそのまま）。</div>` : ""}
+  </div>
+  <div class="card">
+    <div class="label">${preview ? "確認中の内容（まだ読み込んでいません）" : `いまの問題（${V.questions.length}問）`}</div>
+    <table><tr><th>#</th><th>種類</th><th>問題文</th><th>選択肢</th><th>配点</th></tr>
+    ${list.map((q, i) => `<tr><td>${i + 1}</td><td>${q.type === "ox" ? "○×" : q.type + "択"}</td><td>${esc(q.text)}</td>
+      <td>${q.choices.map((c, j) => (j === q.answer ? `<b>${esc(c)}✔</b>` : esc(c))).join(" / ")}</td><td>${q.points}${q.speed ? "（早押し）" : ""}</td></tr>`).join("")}</table>
+  </div>`;
+  const $ = (id) => document.getElementById(id);
+  const payload = () => { const url = $("url").value.trim(); localStorage.setItem("sheetUrl", url); const text = $("paste").value; return text.trim() ? { text } : { url }; };
+  $("check").onclick = () => { const p = payload(); if (!p.text && !p.url) return toast("URLか表を入れてください"); window._lastImport = p; cmd("importQuestions", { ...p, dryRun: true }); };
+  if ($("apply")) bindHold($("apply"), () => { cmd("importQuestions", window._lastImport); preview = null; });
+  if ($("cancel")) $("cancel").onclick = () => { preview = null; render(); };
+}
+
+// ---- 参加者 ----
+function renderPlayers() {
+  const main = document.getElementById("main");
+  main.innerHTML = `<div class="card"><div class="label">参加者 ${V.players.length}人（順位順）。名前を書きかえて「変更」で直せます。</div>
+  <table><tr><th></th><th>順位</th><th>名前</th><th>点数</th><th>正解</th><th></th></tr>
+  ${V.players.map((p) => `<tr><td><span class="dot ${p.online ? "" : "off"}"></span></td><td>${p.rank}</td>
+    <td><input type="text" value="${esc(p.name)}" data-id="${p.id}" maxlength="20"></td><td>${p.score}</td><td>${p.correct}</td>
+    <td class="row" style="flex-wrap:nowrap"><button class="b" data-rename="${p.id}">変更</button><button class="b danger hold" data-del="${p.id}">長押しで削除</button></td></tr>`).join("")}</table></div>`;
+  main.querySelectorAll("[data-rename]").forEach((b) => (b.onclick = () => cmd("rename", { id: b.dataset.rename, name: main.querySelector(`input[data-id="${b.dataset.rename}"]`).value })));
+  main.querySelectorAll("[data-del]").forEach((b) => bindHold(b, () => cmd("removePlayer", { id: b.dataset.del })));
+}
+
+// ---- 数字 ----
+function renderNumbers() {
+  const main = document.getElementById("main");
+  const withNum = V.players.filter((p) => p.number !== null && p.number !== undefined);
+  const count = {};
+  withNum.forEach((p) => (count[p.number] = (count[p.number] || 0) + 1));
+  const sorted = Object.entries(count).sort((a, b) => +a[0] - +b[0]);
+  main.innerHTML = `
+  <div class="card"><div class="row"><span>送信 <b>${withNum.length}</b> / ${V.players.length}人</span>
+    <button class="b" id="num" style="margin-left:auto" ${V.state.phase === "number" ? "disabled" : ""}>数字の受付を始める</button>
+    ${V.state.phase === "number" ? `<button class="b" id="stop">受付を終えて待機画面へ</button>` : ""}</div></div>
+  <div class="card"><div class="label">数字ごとの人数</div><div class="numgrid">${sorted.map(([n, c]) => `<span><b>${esc(n)}</b> × ${c}</span>`).join("") || '<span class="muted">まだありません</span>'}</div></div>
+  <div class="card"><div class="label">一覧（「取消」でその人はもう一度送れます）</div>
+  <table><tr><th>名前</th><th>数字</th><th></th></tr>${withNum.map((p) => `<tr><td>${esc(p.name)}</td><td><b>${esc(p.number)}</b></td><td><button class="b" data-clr="${p.id}">取消</button></td></tr>`).join("")}</table></div>`;
+  const $ = (id) => document.getElementById(id);
+  $("num").onclick = () => cmd("number");
+  if ($("stop")) $("stop").onclick = () => cmd("lobby");
+  main.querySelectorAll("[data-clr]").forEach((b) => (b.onclick = () => cmd("clearNumber", { id: b.dataset.clr })));
+}
+
+// ---- 開発モード ----
+function renderDev() {
+  const main = document.getElementById("main");
+  const cur = makeConfig(CFG);
+  main.innerHTML = `
+  <div class="card"><div class="hint">参加者のスマホに出る文言と色をここで変えられます。「保存」を押すと、参加者のスマホにすぐ反映されます。空にすると初期値に戻ります。<br>
+  <code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数　に置きかわります。
+  <a href="/" target="_blank">参加者画面をひらく</a></div></div>
+  <div class="card"><div class="label">文言</div><div class="devgrid">
+    ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def]]) => `<label for="t-${k}">${esc(label)}</label><input type="text" id="t-${k}" data-t="${k}" value="${esc(CFG.texts?.[k] ?? "")}" placeholder="${esc(def)}">`).join("")}
+  </div></div>
+  <div class="card"><div class="label">見た目</div><div class="devgrid">
+    ${Object.entries(DEFAULT_STYLE).map(([k, [label, def]]) => k === "font"
+      ? `<label>${esc(label)}</label><input type="number" step="0.05" min="0.7" max="1.6" data-s="${k}" value="${esc(cur.style[k])}" style="width:100px">`
+      : `<label>${esc(label)}</label><span class="row"><input type="color" data-s="${k}" value="${esc(cur.style[k])}"><button class="b" data-def="${k}" style="padding:4px 10px">初期値</button></span>`).join("")}
+  </div></div>
+  <div class="row"><button class="b primary" id="save" style="width:auto;padding:14px 40px;font-size:16px">保存</button></div>`;
+  main.querySelectorAll("[data-def]").forEach((b) => (b.onclick = () => (main.querySelector(`[data-s="${b.dataset.def}"]`).value = DEFAULT_STYLE[b.dataset.def][1])));
+  document.getElementById("save").onclick = () => {
+    const texts = {}, style = {};
+    main.querySelectorAll("[data-t]").forEach((i) => { if (i.value.trim() !== "") texts[i.dataset.t] = i.value; });
+    main.querySelectorAll("[data-s]").forEach((i) => { if (String(i.value).toLowerCase() !== String(DEFAULT_STYLE[i.dataset.s][1]).toLowerCase()) style[i.dataset.s] = i.value; });
+    cmd("saveConfig", { config: { texts, style } });
+  };
+}
+
+// ---- リセット ----
+function renderReset() {
+  const main = document.getElementById("main");
+  main.innerHTML = `
+  <div class="card"><b>点数だけリセット</b><div class="hint">回答と点数を消して第1問の前に戻します。参加者・数字・問題は残ります。ラウンドを分けたいときにも使えます。</div>
+    <button class="b danger hold" id="rs" style="margin-top:10px">長押しで点数をリセット</button></div>
+  <div class="card"><b>全データをリセット（リハーサルのあと用）</b><div class="hint">参加者・回答・点数・数字を全部消します。問題と開発モードの設定は残ります。参加者はもう一度名前を入れ直します。</div>
+    <button class="b danger hold" id="ra" style="margin-top:10px">長押しで全部リセット</button></div>
+  <div class="card"><div class="hint">この端末の合言葉を忘れる（ログアウト）</div><button class="b" id="lo" style="margin-top:8px">ログアウト</button></div>`;
+  bindHold(document.getElementById("rs"), () => cmd("resetScores"), 1500);
+  bindHold(document.getElementById("ra"), () => cmd("resetAll"), 2500);
+  document.getElementById("lo").onclick = () => { localStorage.removeItem("hostKey"); location.reload(); };
+}
+
+(async () => { if (!key || !(await login(key))) showLogin(); })();
+</script>
+</body>
+</html>

@@ -1,0 +1,470 @@
+// 成人式クイズ: Worker + Durable Object (1部屋)
+import { DurableObject } from "cloudflare:workers";
+import { parseQuestions } from "./questions.js";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/ws" || url.pathname.startsWith("/api/")) {
+      const stub = env.ROOM.get(env.ROOM.idFromName("main"));
+      return stub.fetch(request);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};
+
+const DEFAULT_LIMIT = 20; // 早押しで制限時間なしのときの基準秒数
+const HISTORY_MAX = 30;
+
+function rid() {
+  const a = new Uint8Array(9);
+  crypto.getRandomValues(a);
+  return btoa(String.fromCharCode(...a)).replace(/[+/=]/g, "x");
+}
+
+function initialState() {
+  return {
+    phase: "lobby", // lobby | question | answering | closed | reveal | ranking | number
+    qi: -1,
+    mode: "full", // full: 問題文+選択肢 / buttons: ボタンのみ
+    timer: 0, // 次に回答を開くときの制限時間(秒) 0=なし
+    openedAt: 0,
+    deadline: 0,
+    limits: {}, // qi -> 早押し計算の基準秒
+    revealed: {}, // qi -> true (答え合わせ済み=採点対象)
+    rankingTop: 5,
+  };
+}
+
+export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.env = env;
+    this.hostTimer = null;
+    ctx.blockConcurrencyWhile(async () => {
+      const st = this.ctx.storage;
+      this.state = (await st.get("state")) || initialState();
+      this.history = (await st.get("history")) || [];
+      this.questions = (await st.get("questions")) || [];
+      this.config = (await st.get("config")) || { texts: {}, style: {} };
+      this.players = new Map();
+      for (const [, p] of await st.list({ prefix: "p:" })) this.players.set(p.id, p);
+      this.answers = new Map(); // qi -> Map(pid -> {c, t})
+      for (const [k, v] of await st.list({ prefix: "a:" })) {
+        const [, qi, pid] = k.split(":");
+        this.ansMap(+qi).set(pid, v);
+      }
+    });
+  }
+
+  async deletePrefix(prefix) {
+    const keys = [...(await this.ctx.storage.list({ prefix })).keys()];
+    for (let i = 0; i < keys.length; i += 128) await this.ctx.storage.delete(keys.slice(i, i + 128));
+  }
+
+  ansMap(qi) {
+    let m = this.answers.get(qi);
+    if (!m) this.answers.set(qi, (m = new Map()));
+    return m;
+  }
+
+  checkKey(key) {
+    const pw = this.env.HOST_PASSWORD;
+    return !!pw && key === pw;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/ws") {
+      if (request.headers.get("Upgrade") !== "websocket") return new Response("expected websocket", { status: 426 });
+      const role = url.searchParams.get("role") === "host" ? "host" : "player";
+      if (role === "host" && !this.checkKey(url.searchParams.get("key"))) {
+        return new Response("forbidden", { status: 403 });
+      }
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server, [role]);
+      const pid = url.searchParams.get("pid") || "";
+      server.serializeAttachment({ role, pid: role === "player" && this.players.has(pid) ? pid : "" });
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    if (url.pathname === "/api/check") {
+      const key = request.headers.get("x-key") || "";
+      return Response.json({ ok: this.checkKey(key) }, { status: this.checkKey(key) ? 200 : 403 });
+    }
+    return new Response("not found", { status: 404 });
+  }
+
+  // ---------- WebSocket ----------
+  async webSocketOpen() {}
+
+  async webSocketMessage(ws, raw) {
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const att = ws.deserializeAttachment() || {};
+    if (msg.type === "hello") {
+      return att.role === "host" ? this.sendHost(ws) : this.sendHello(ws, att);
+    }
+    if (att.role === "host") return this.onHost(ws, msg);
+    return this.onPlayer(ws, att, msg);
+  }
+
+  async webSocketClose(ws) {
+    try {
+      ws.close();
+    } catch {}
+    this.scheduleHost();
+  }
+  async webSocketError() {}
+
+  send(ws, obj) {
+    try {
+      ws.send(JSON.stringify(obj));
+    } catch {}
+  }
+
+  sendHello(ws, att) {
+    this.send(ws, { type: "config", config: this.config });
+    if (!att.pid || !this.players.has(att.pid)) return this.send(ws, { type: "needName" });
+    this.sendPlayerState(ws, att.pid);
+  }
+
+  // ---------- 参加者 ----------
+  async onPlayer(ws, att, msg) {
+    const now = Date.now();
+    if (msg.type === "join") {
+      const name = String(msg.name || "").trim().slice(0, 20);
+      if (!name) return this.send(ws, { type: "error", code: "emptyName" });
+      const existing = [...this.players.values()].find((p) => p.name === name);
+      let p;
+      if (existing) {
+        if (!msg.confirm) return this.send(ws, { type: "nameTaken", name });
+        p = existing;
+      } else {
+        p = { id: rid(), name, number: null, joinedAt: now };
+        this.players.set(p.id, p);
+        await this.ctx.storage.put("p:" + p.id, p);
+      }
+      ws.serializeAttachment({ role: "player", pid: p.id });
+      this.send(ws, { type: "joined", pid: p.id });
+      this.sendPlayerState(ws, p.id);
+      this.scheduleHost();
+      return;
+    }
+    const p = this.players.get(att.pid);
+    if (!p) return this.send(ws, { type: "needName" });
+
+    if (msg.type === "answer") {
+      const s = this.state;
+      const q = this.questions[s.qi];
+      const m = this.ansMap(s.qi);
+      const c = msg.choice | 0;
+      const late = s.deadline && now > s.deadline + 300;
+      if (s.phase === "answering" && msg.qi === s.qi && q && !m.has(p.id) && !late && c >= 0 && c < q.choices.length) {
+        const a = { c, t: Math.max(0, now - s.openedAt) };
+        m.set(p.id, a);
+        await this.ctx.storage.put(`a:${s.qi}:${p.id}`, a);
+        this.scheduleHost();
+      }
+      return this.sendPlayerState(ws, p.id);
+    }
+    if (msg.type === "number") {
+      if (this.state.phase !== "number" || p.number !== null) return this.sendPlayerState(ws, p.id);
+      const v = String(msg.value ?? "").replace(/[^0-9]/g, "").replace(/^0+(?=\d)/, "").slice(0, 12);
+      if (!v) return this.send(ws, { type: "error", code: "badNumber" });
+      p.number = v;
+      p.numberAt = now;
+      await this.ctx.storage.put("p:" + p.id, p);
+      this.scheduleHost();
+      return this.sendPlayerState(ws, p.id);
+    }
+  }
+
+  // ---------- 採点 ----------
+  computeScores() {
+    const res = new Map();
+    for (const p of this.players.values()) res.set(p.id, { score: 0, correct: 0, time: 0 });
+    for (const qiStr of Object.keys(this.state.revealed)) {
+      const qi = +qiStr;
+      const q = this.questions[qi];
+      if (!q) continue;
+      const limit = (this.state.limits[qi] || DEFAULT_LIMIT) * 1000;
+      for (const [pid, a] of this.ans(qi)) {
+        const r = res.get(pid);
+        if (!r) continue;
+        r.time += a.t;
+        if (a.c !== q.answer) continue;
+        r.correct++;
+        r.score += q.speed ? Math.round(q.points * (1 - 0.5 * Math.min(a.t, limit) / limit)) : q.points;
+      }
+    }
+    const order = [...res.entries()].sort((x, y) => y[1].score - x[1].score || y[1].correct - x[1].correct || x[1].time - y[1].time);
+    order.forEach(([, r], i) => (r.rank = i + 1));
+    return { res, order };
+  }
+
+  ans(qi) {
+    return this.answers.get(qi) || new Map();
+  }
+
+  // ---------- 参加者への配信 ----------
+  publicState() {
+    const s = this.state;
+    const q = this.questions[s.qi];
+    const out = { phase: s.phase, mode: s.mode, qn: s.qi + 1, total: this.questions.length, deadline: s.deadline, span: s.deadline ? s.deadline - s.openedAt : 0, now: Date.now() };
+    if (q && ["question", "answering", "closed", "reveal"].includes(s.phase)) {
+      out.q = { text: q.text, type: q.type };
+      if (s.phase !== "question") out.q.choices = q.choices;
+      if (s.phase === "reveal") out.correct = q.answer;
+    }
+    return out;
+  }
+
+  playerMe(pid, pub, scores) {
+    const p = this.players.get(pid);
+    const me = { name: p.name, number: p.number };
+    const s = this.state;
+    if (["answering", "closed", "reveal"].includes(s.phase)) {
+      const a = this.ans(s.qi).get(pid);
+      me.answer = a ? a.c : null;
+    }
+    if (s.phase === "ranking" && scores) {
+      const r = scores.res.get(pid);
+      if (r) Object.assign(me, { rank: r.rank, score: r.score });
+    }
+    return me;
+  }
+
+  rankingTop(scores) {
+    return scores.order.slice(0, this.state.rankingTop).map(([pid, r]) => ({ name: this.players.get(pid)?.name, score: r.score, rank: r.rank }));
+  }
+
+  sendPlayerState(ws, pid) {
+    const pub = this.publicState();
+    let scores = null;
+    if (this.state.phase === "ranking") {
+      scores = this.computeScores();
+      pub.top = this.rankingTop(scores);
+    }
+    this.send(ws, { type: "state", s: pub, me: this.playerMe(pid, pub, scores) });
+  }
+
+  broadcastPlayers() {
+    const pub = this.publicState();
+    let scores = null;
+    if (this.state.phase === "ranking") {
+      scores = this.computeScores();
+      pub.top = this.rankingTop(scores);
+    }
+    for (const ws of this.ctx.getWebSockets("player")) {
+      const att = ws.deserializeAttachment() || {};
+      if (!att.pid || !this.players.has(att.pid)) {
+        this.send(ws, { type: "needName" });
+        continue;
+      }
+      this.send(ws, { type: "state", s: pub, me: this.playerMe(att.pid, pub, scores) });
+    }
+  }
+
+  broadcastConfig() {
+    for (const ws of this.ctx.getWebSockets()) this.send(ws, { type: "config", config: this.config });
+  }
+
+  // ---------- 主催 ----------
+  scheduleHost() {
+    if (this.hostTimer) return;
+    this.hostTimer = setTimeout(() => {
+      this.hostTimer = null;
+      for (const ws of this.ctx.getWebSockets("host")) this.sendHost(ws);
+    }, 300);
+  }
+
+  hostView() {
+    const s = this.state;
+    const scores = this.computeScores();
+    const online = new Set();
+    for (const ws of this.ctx.getWebSockets("player")) {
+      const a = ws.deserializeAttachment();
+      if (a?.pid) online.add(a.pid);
+    }
+    const cur = this.ans(s.qi);
+    const counts = (this.questions[s.qi]?.choices || []).map(() => 0);
+    for (const a of cur.values()) if (counts[a.c] !== undefined) counts[a.c]++;
+    const players = [...this.players.values()]
+      .map((p) => {
+        const r = scores.res.get(p.id) || {};
+        return { id: p.id, name: p.name, number: p.number, online: online.has(p.id), score: r.score || 0, correct: r.correct || 0, rank: r.rank, answered: cur.has(p.id) };
+      })
+      .sort((a, b) => a.rank - b.rank);
+    return { state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0 };
+  }
+
+  sendHost(ws) {
+    this.send(ws, { type: "host", v: this.hostView(), config: this.config });
+  }
+
+  async pushHistory() {
+    this.history.push(JSON.parse(JSON.stringify(this.state)));
+    if (this.history.length > HISTORY_MAX) this.history.shift();
+  }
+
+  async commit() {
+    await this.ctx.storage.put({ state: this.state, history: this.history });
+    if (this.state.phase === "answering" && this.state.deadline) await this.ctx.storage.setAlarm(this.state.deadline);
+    else await this.ctx.storage.deleteAlarm();
+    this.broadcastPlayers();
+    for (const ws of this.ctx.getWebSockets("host")) this.sendHost(ws);
+  }
+
+  async alarm() {
+    const s = this.state;
+    if (s.phase === "answering" && s.deadline && Date.now() >= s.deadline - 50) {
+      await this.pushHistory();
+      s.phase = "closed";
+      await this.commit();
+    }
+  }
+
+  async onHost(ws, msg) {
+    const s = this.state;
+    const err = (m) => this.send(ws, { type: "error", message: m });
+    if (msg.type !== "cmd") return;
+    const a = msg.action;
+
+    // 状態遷移系
+    const go = async (fn) => {
+      await this.pushHistory();
+      fn();
+      await this.commit();
+    };
+
+    switch (a) {
+      case "showQuestion": {
+        const qi = msg.qi ?? s.qi + 1;
+        if (!this.questions[qi]) return err("その問題はありません");
+        return go(() => Object.assign(s, { phase: "question", qi, openedAt: 0, deadline: 0 }));
+      }
+      case "open": {
+        if (!this.questions[s.qi]) return err("問題が選ばれていません");
+        return go(() => {
+          const now = Date.now();
+          s.phase = "answering";
+          s.openedAt = now;
+          s.deadline = s.timer > 0 ? now + s.timer * 1000 : 0;
+          s.limits[s.qi] = s.timer > 0 ? s.timer : DEFAULT_LIMIT;
+        });
+      }
+      case "close":
+        if (s.phase !== "answering") return;
+        return go(() => (s.phase = "closed"));
+      case "reveal":
+        if (!this.questions[s.qi]) return;
+        return go(() => {
+          s.phase = "reveal";
+          s.revealed[s.qi] = true;
+        });
+      case "ranking":
+        return go(() => {
+          s.phase = "ranking";
+          s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
+        });
+      case "lobby":
+        return go(() => (s.phase = "lobby"));
+      case "number":
+        return go(() => (s.phase = "number"));
+      case "mode":
+        s.mode = msg.mode === "buttons" ? "buttons" : "full";
+        return this.commit();
+      case "timer":
+        s.timer = Math.max(0, Math.min(600, msg.sec | 0));
+        return this.commit();
+      case "undo": {
+        const prev = this.history.pop();
+        if (!prev) return err("これ以上戻れません");
+        this.state = prev;
+        return this.commit();
+      }
+      case "rename": {
+        const p = this.players.get(msg.id);
+        const name = String(msg.name || "").trim().slice(0, 20);
+        if (!p || !name) return err("名前が空です");
+        if ([...this.players.values()].some((x) => x.name === name && x.id !== p.id)) return err("同じ名前の人がいます");
+        p.name = name;
+        await this.ctx.storage.put("p:" + p.id, p);
+        this.broadcastPlayers();
+        return this.sendHost(ws);
+      }
+      case "removePlayer": {
+        if (!this.players.delete(msg.id)) return;
+        const keys = ["p:" + msg.id];
+        for (const [qi, m] of this.answers) if (m.delete(msg.id)) keys.push(`a:${qi}:${msg.id}`);
+        await this.ctx.storage.delete(keys);
+        this.broadcastPlayers();
+        return this.sendHost(ws);
+      }
+      case "clearNumber": {
+        const p = this.players.get(msg.id);
+        if (!p) return;
+        p.number = null;
+        await this.ctx.storage.put("p:" + p.id, p);
+        this.broadcastPlayers();
+        return this.sendHost(ws);
+      }
+      case "importQuestions": {
+        let text = msg.text || "";
+        if (msg.url) {
+          try {
+            const r = await fetch(msg.url, { redirect: "follow" });
+            if (!r.ok) return err(`読み込みに失敗しました (${r.status})`);
+            text = await r.text();
+          } catch (e) {
+            return err("読み込みに失敗しました: " + e.message);
+          }
+        }
+        const { questions, errors } = parseQuestions(text);
+        if (!questions.length) return err("問題が見つかりませんでした" + (errors.length ? "\n" + errors.join("\n") : ""));
+        if (msg.dryRun) return this.send(ws, { type: "preview", questions, errors });
+        this.questions = questions;
+        // 問題を入れ替えたら回答と進行はリセット(参加者は残す)
+        this.answers.clear();
+        await this.deletePrefix("a:");
+        this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+        this.history = [];
+        await this.ctx.storage.put("questions", questions);
+        this.send(ws, { type: "toast", message: `${questions.length}問を読み込みました` + (errors.length ? `（${errors.length}件の注意あり）` : "") });
+        return this.commit();
+      }
+      case "saveConfig": {
+        this.config = { texts: msg.config?.texts || {}, style: msg.config?.style || {} };
+        await this.ctx.storage.put("config", this.config);
+        this.broadcastConfig();
+        return this.send(ws, { type: "toast", message: "保存しました" });
+      }
+      case "resetScores": {
+        // 回答と採点をリセット(参加者・数字・問題は残す)
+        this.answers.clear();
+        await this.deletePrefix("a:");
+        this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+        this.history = [];
+        this.send(ws, { type: "toast", message: "点数をリセットしました" });
+        return this.commit();
+      }
+      case "resetAll": {
+        // リハ後用: 参加者・回答・数字・進行を全部消す(問題と開発モード設定は残す)
+        await this.deletePrefix("a:");
+        await this.deletePrefix("p:");
+        this.answers.clear();
+        this.players.clear();
+        this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+        this.history = [];
+        for (const w of this.ctx.getWebSockets("player")) w.serializeAttachment({ role: "player", pid: "" });
+        this.send(ws, { type: "toast", message: "全データをリセットしました" });
+        return this.commit();
+      }
+    }
+  }
+}
