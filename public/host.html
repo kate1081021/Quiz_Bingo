@@ -75,7 +75,7 @@ let topN = 5;
 let room = localStorage.getItem("hostRoom") || "";
 let REG = { rooms: [], active: "main", sets: [] };
 async function api(path, body) {
-  const r = await fetch(path, body ? { method: "POST", headers: { "x-key": key, "content-type": "application/json" }, body: JSON.stringify(body) } : { headers: { "x-key": key }, cache: "no-store" });
+  const r = await fetch(path, body ? { method: "POST", headers: { "x-key": encodeURIComponent(key), "content-type": "application/json" }, body: JSON.stringify(body) } : { headers: { "x-key": encodeURIComponent(key) }, cache: "no-store" });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { toast(j.error || "エラーが起きました"); throw new Error(j.error); }
   return j;
@@ -96,7 +96,7 @@ const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
 function toast(m) { const el = document.getElementById("toast"); el.textContent = m; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => (el.style.display = "none"), 2600); }
 
 async function login(k) {
-  const r = await fetch("/api/check", { headers: { "x-key": k } });
+  const r = await fetch("/api/check", { headers: { "x-key": encodeURIComponent(k) } }).catch(() => ({ ok: false }));
   if (!r.ok) return false;
   key = k; localStorage.setItem("hostKey", k); await loadReg(); connect(); return true;
 }

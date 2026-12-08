@@ -19,6 +19,9 @@ export default {
   },
 };
 
+// 全角/半角・前後の空白・大文字小文字の違いは同じとみなす
+export const normKey = (v) => String(v ?? "").normalize("NFKC").trim().toLowerCase();
+
 const DEFAULT_LIMIT = 20; // 早押しで制限時間なしのときの基準秒数
 const HISTORY_MAX = 30;
 
@@ -75,8 +78,8 @@ export class Room extends DurableObject {
   }
 
   checkKey(key) {
-    const pw = this.env.HOST_PASSWORD;
-    return !!pw && key === pw;
+    const pw = normKey(this.env.HOST_PASSWORD);
+    return !!pw && normKey(key) === pw;
   }
 
   async fetch(request) {
@@ -95,7 +98,7 @@ export class Room extends DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
     if (url.pathname === "/api/check") {
-      const key = request.headers.get("x-key") || "";
+      const key = decodeURIComponent(request.headers.get("x-key") || "");
       return Response.json({ ok: this.checkKey(key) }, { status: this.checkKey(key) ? 200 : 403 });
     }
     return new Response("not found", { status: 404 });
