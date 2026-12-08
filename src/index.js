@@ -2,12 +2,18 @@
 import { DurableObject } from "cloudflare:workers";
 import { parseQuestions } from "./questions.js";
 
+export { Registry } from "./registry.js";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/ws" || url.pathname.startsWith("/api/")) {
-      const stub = env.ROOM.get(env.ROOM.idFromName("main"));
+    if (url.pathname === "/ws" || url.pathname === "/api/check") {
+      const room = (url.searchParams.get("room") || "main").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "main";
+      const stub = env.ROOM.get(env.ROOM.idFromName(room === "main" ? "main" : "room:" + room));
       return stub.fetch(request);
+    }
+    if (url.pathname.startsWith("/api/")) {
+      return env.REGISTRY.get(env.REGISTRY.idFromName("registry")).fetch(request);
     }
     return env.ASSETS.fetch(request);
   },
@@ -329,6 +335,19 @@ export class Room extends DurableObject {
     }
   }
 
+  async applyQuestions(ws, questions, errors) {
+    const s = this.state;
+    this.questions = questions;
+        // 問題を入れ替えたら回答と進行はリセット(参加者は残す)
+    this.answers.clear();
+    await this.deletePrefix("a:");
+    this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+    this.history = [];
+    await this.ctx.storage.put("questions", questions);
+    this.send(ws, { type: "toast", message: `${questions.length}問を読み込みました` + (errors.length ? `（${errors.length}件の注意あり）` : "") });
+    return this.commit();
+  }
+
   async onHost(ws, msg) {
     const s = this.state;
     const err = (m) => this.send(ws, { type: "error", message: m });
@@ -416,6 +435,11 @@ export class Room extends DurableObject {
       }
       case "importQuestions": {
         let text = msg.text || "";
+        if (Array.isArray(msg.questions)) {
+          const questions = msg.questions.filter((q) => q && Array.isArray(q.choices) && q.choices.length >= 2 && q.answer >= 0 && q.answer < q.choices.length);
+          if (!questions.length) return err("問題がありません");
+          return this.applyQuestions(ws, questions, []);
+        }
         if (msg.url) {
           try {
             const r = await fetch(msg.url, { redirect: "follow" });
@@ -428,17 +452,10 @@ export class Room extends DurableObject {
         const { questions, errors } = parseQuestions(text);
         if (!questions.length) return err("問題が見つかりませんでした" + (errors.length ? "\n" + errors.join("\n") : ""));
         if (msg.dryRun) return this.send(ws, { type: "preview", questions, errors });
-        this.questions = questions;
-        // 問題を入れ替えたら回答と進行はリセット(参加者は残す)
-        this.answers.clear();
-        await this.deletePrefix("a:");
-        this.state = { ...initialState(), mode: s.mode, timer: s.timer };
-        this.history = [];
-        await this.ctx.storage.put("questions", questions);
-        this.send(ws, { type: "toast", message: `${questions.length}問を読み込みました` + (errors.length ? `（${errors.length}件の注意あり）` : "") });
-        return this.commit();
+        return this.applyQuestions(ws, questions, errors);
       }
       case "saveConfig": {
+
         this.config = { texts: msg.config?.texts || {}, style: msg.config?.style || {} };
         await this.ctx.storage.put("config", this.config);
         this.broadcastConfig();

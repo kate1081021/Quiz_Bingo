@@ -72,6 +72,22 @@ let key = localStorage.getItem("hostKey") || "";
 let V = null, CFG = { texts: {}, style: {} }, tab = localStorage.getItem("hostTab") || "run";
 let ws, retry = 0, online = false, clockOffset = 0, tickIv = null, preview = null;
 let topN = 5;
+let room = localStorage.getItem("hostRoom") || "";
+let REG = { rooms: [], active: "main", sets: [] };
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "x-key": key, "content-type": "application/json" }, body: JSON.stringify(body) } : { headers: { "x-key": key }, cache: "no-store" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || "エラーが起きました"); throw new Error(j.error); }
+  return j;
+}
+async function loadReg() { REG = await api("/api/rooms"); if (!room || !REG.rooms.some((x) => x.id === room)) room = REG.active; localStorage.setItem("hostRoom", room); }
+const roomName = (id) => REG.rooms.find((x) => x.id === id)?.name || id;
+const joinUrl = (id) => location.origin + "/?r=" + id;
+function switchRoom(id) {
+  room = id; localStorage.setItem("hostRoom", id); V = null; preview = null;
+  if (ws) { ws.onclose = null; ws.close(); }
+  render(); connect();
+}
 const root = document.getElementById("root");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const PH = { lobby: "待機中", question: "問題を表示中", answering: "回答受付中", closed: "締め切り", reveal: "答え合わせ", ranking: "順位発表", number: "数字の受付中" };
@@ -82,7 +98,7 @@ function toast(m) { const el = document.getElementById("toast"); el.textContent 
 async function login(k) {
   const r = await fetch("/api/check", { headers: { "x-key": k } });
   if (!r.ok) return false;
-  key = k; localStorage.setItem("hostKey", k); connect(); return true;
+  key = k; localStorage.setItem("hostKey", k); await loadReg(); connect(); return true;
 }
 function showLogin(msg = "") {
   root.innerHTML = `<div class="login card"><b>主催画面</b><input type="password" id="k" placeholder="合言葉"><button class="b primary" id="go" style="font-size:16px;padding:12px">入る</button><div class="muted" style="margin-top:10px">${esc(msg)}</div></div>`;
@@ -93,10 +109,10 @@ function showLogin(msg = "") {
 
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws?role=host&key=${encodeURIComponent(key)}`);
-  ws.onopen = () => { retry = 0; online = true; ws.send(JSON.stringify({ type: "hello" })); };
-  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-  ws.onclose = () => { online = false; render(); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
+  const w = (ws = new WebSocket(`${proto}://${location.host}/ws?role=host&room=${encodeURIComponent(room)}&key=${encodeURIComponent(key)}`));
+  w.onopen = () => { retry = 0; online = true; w.send(JSON.stringify({ type: "hello" })); };
+  w.onmessage = (e) => { if (ws === w) onMsg(JSON.parse(e.data)); };
+  w.onclose = () => { if (ws !== w) return; online = false; render(); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
 }
 function cmd(action, extra = {}) {
   if (!ws || ws.readyState !== 1) return toast("つながっていません");
@@ -128,21 +144,70 @@ function render() {
   if (active && root.contains(active) && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.type !== "button"))) {
     updateLive(); return;
   }
-  const tabs = [["run", "進行"], ["questions", "問題"], ["players", "参加者"], ["numbers", "数字"], ["dev", "開発モード"], ["reset", "リセット"]];
+  const tabs = [["rooms", "イベント"], ["run", "進行"], ["questions", "問題"], ["players", "参加者"], ["numbers", "数字"], ["dev", "開発モード"], ["reset", "リセット"]];
   root.innerHTML = `
-  <header><b>主催</b><span class="phase">${PH[s.phase] || s.phase}</span>
+  <header><b>${esc(roomName(room))}</b>${room === REG.active ? '<span class="phase" style="background:var(--accent)">参加URLの行き先</span>' : ""}<span class="phase">${PH[s.phase] || s.phase}</span>
     <span class="stat">参加 <strong id="h-total">${total}</strong>人（接続中 <span id="h-on">${on}</span>）</span>
     <span class="stat" style="margin-left:auto"><span class="dot ${online ? "" : "off"}"></span>${online ? "接続OK" : "再接続中…"}</span></header>
   <nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</nav>
   <main id="main"></main>`;
   root.querySelectorAll("nav button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; localStorage.setItem("hostTab", tab); render(); }));
-  ({ run: renderRun, questions: renderQuestions, players: renderPlayers, numbers: renderNumbers, dev: renderDev, reset: renderReset })[tab]();
+  ({ rooms: renderRooms, run: renderRun, questions: renderQuestions, players: renderPlayers, numbers: renderNumbers, dev: renderDev, reset: renderReset })[tab]();
 }
 
 function updateLive() {
   const el = (id) => document.getElementById(id);
   if (el("h-total")) el("h-total").textContent = V.players.length;
   if (el("h-on")) el("h-on").textContent = V.players.filter((p) => p.online).length;
+}
+
+// ---- イベント ----
+function renderRooms() {
+  const main = document.getElementById("main");
+  const live = REG.rooms.filter((r) => !r.archived), old = REG.rooms.filter((r) => r.archived);
+  const row = (r) => `<tr><td><b>${esc(r.name)}</b>${r.id === room ? ' <span class="muted">（いま操作中）</span>' : ""}<div class="muted" style="font-size:12px">${r.createdAt ? new Date(r.createdAt).toLocaleDateString("ja-JP") : ""}　${esc(joinUrl(r.id))}</div></td>
+    <td class="row" style="flex-wrap:nowrap;justify-content:flex-end">
+      ${r.id === room ? "" : `<button class="b" data-open="${r.id}">操作する</button>`}
+      ${r.id === REG.active ? '<span class="phase" style="background:var(--accent)">参加URLの行き先</span>' : `<button class="b hold" data-act="${r.id}">長押しで参加URLの行き先にする</button>`}
+      <button class="b" data-ren="${r.id}">名前を変える</button>
+      ${r.id === REG.active ? "" : `<button class="b" data-arc="${r.id}" data-v="${r.archived ? 0 : 1}">${r.archived ? "一覧に戻す" : "しまう"}</button>`}</td></tr>`;
+  main.innerHTML = `
+  <div class="card"><div class="hint">イベント（回）ごとに、問題・参加者・点数・数字・開発モードの設定が別々に保存されます。過去のイベントも消えずに残ります。<br>
+    参加用URL <code>${esc(location.origin)}/</code> は「参加URLの行き先」のイベントにつながります。イベントごとの固定URL（下に小さく表示）を配ってもOKです。</div></div>
+  <div class="card"><div class="label">新しいイベントを作る</div>
+    <div class="row"><input type="text" id="rname" placeholder="名前（例：成人式2027本番）" maxlength="40" style="flex:1;min-width:0">
+    <select id="rset"><option value="">問題：あとで入れる</option><option value="__cur">問題：いまのイベントと同じ</option>${REG.sets.map((x) => `<option value="${x.id}">問題：${esc(x.name)}</option>`).join("")}</select>
+    <button class="b" id="rmake">作る</button></div>
+    <div class="hint" style="margin-top:6px">開発モードの文言・色は、いま操作中のイベントのものを引き継ぎます。</div></div>
+  <div class="card"><table>${live.map(row).join("")}</table></div>
+  ${old.length ? `<div class="card"><div class="label">しまったイベント</div><table>${old.map(row).join("")}</table></div>` : ""}`;
+  const $ = (id) => document.getElementById(id);
+  $("rmake").onclick = async () => {
+    const name = $("rname").value.trim(); if (!name) return toast("名前を入れてください");
+    const setSel = $("rset").value;
+    let questions = null;
+    if (setSel === "__cur") questions = V ? V.questions : null;
+    else if (setSel) questions = (await api("/api/sets/get", { id: setSel })).set.questions;
+    const cfg = CFG;
+    const { room: r } = await api("/api/rooms", { name });
+    await loadReg();
+    switchRoom(r.id);
+    const wait = setInterval(() => {
+      if (!V || !ws || ws.readyState !== 1) return;
+      clearInterval(wait);
+      cmd("saveConfig", { config: cfg });
+      if (questions && questions.length) cmd("importQuestions", { questions });
+      toast("イベントを作りました");
+    }, 200);
+  };
+  main.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => switchRoom(b.dataset.open)));
+  main.querySelectorAll("[data-act]").forEach((b) => bindHold(b, async () => { await api("/api/rooms/activate", { id: b.dataset.act }); await loadReg(); render(); toast("参加URLの行き先を切り替えました"); }));
+  main.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = () => {
+    const td = b.closest("tr").querySelector("td");
+    td.innerHTML = `<div class="row"><input type="text" value="${esc(roomName(b.dataset.ren))}" maxlength="40"><button class="b">保存</button></div>`;
+    td.querySelector("button").onclick = async () => { await api("/api/rooms/update", { id: b.dataset.ren, name: td.querySelector("input").value }); await loadReg(); render(); };
+  }));
+  main.querySelectorAll("[data-arc]").forEach((b) => (b.onclick = async () => { await api("/api/rooms/update", { id: b.dataset.arc, archived: b.dataset.v === "1" }); await loadReg(); render(); }));
 }
 
 // ---- 進行 ----
@@ -242,6 +307,12 @@ function renderQuestions() {
     ${preview ? `<div class="hint" style="margin-top:6px">読み込むと、今の回答と点数はリセットされます（参加者はそのまま）。</div>` : ""}
   </div>
   <div class="card">
+    <div class="label">クイズセット（保存しておいて、別のイベントでも使えます）</div>
+    <div class="row"><input type="text" id="setname" placeholder="セットの名前（例：北中4択）" style="flex:1;min-width:0" maxlength="40"><button class="b" id="saveset" ${V.questions.length ? "" : "disabled"}>いまの問題をセットとして保存</button></div>
+    <table style="margin-top:8px">${REG.sets.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="muted">${x.count}問・${new Date(x.savedAt).toLocaleDateString("ja-JP")}</td>
+      <td class="row" style="flex-wrap:nowrap;justify-content:flex-end"><button class="b hold" data-loadset="${x.id}">長押しで読み込む</button><button class="b danger hold" data-delset="${x.id}">長押しで削除</button></td></tr>`).join("") || '<tr><td class="muted">まだありません</td></tr>'}</table>
+  </div>
+  <div class="card">
     <div class="label">${preview ? "確認中の内容（まだ読み込んでいません）" : `いまの問題（${V.questions.length}問）`}</div>
     <table><tr><th>#</th><th>種類</th><th>問題文</th><th>選択肢</th><th>配点</th></tr>
     ${list.map((q, i) => `<tr><td>${i + 1}</td><td>${q.type === "ox" ? "○×" : q.type + "択"}</td><td>${esc(q.text)}</td>
@@ -252,18 +323,28 @@ function renderQuestions() {
   $("check").onclick = () => { const p = payload(); if (!p.text && !p.url) return toast("URLか表を入れてください"); window._lastImport = p; cmd("importQuestions", { ...p, dryRun: true }); };
   if ($("apply")) bindHold($("apply"), () => { cmd("importQuestions", window._lastImport); preview = null; });
   if ($("cancel")) $("cancel").onclick = () => { preview = null; render(); };
+  $("saveset").onclick = async () => { const name = $("setname").value.trim(); if (!name) return toast("セットの名前を入れてください"); await api("/api/sets/save", { name, questions: V.questions }); await loadReg(); toast("保存しました"); render(); };
+  main.querySelectorAll("[data-loadset]").forEach((b) => bindHold(b, async () => { const { set } = await api("/api/sets/get", { id: b.dataset.loadset }); cmd("importQuestions", { questions: set.questions }); }));
+  main.querySelectorAll("[data-delset]").forEach((b) => bindHold(b, async () => { await api("/api/sets/delete", { id: b.dataset.delset }); await loadReg(); render(); }, 1500));
 }
 
 // ---- 参加者 ----
 function renderPlayers() {
   const main = document.getElementById("main");
-  main.innerHTML = `<div class="card"><div class="label">参加者 ${V.players.length}人（順位順）。名前を書きかえて「変更」で直せます。</div>
+  main.innerHTML = `<div class="card"><div class="row"><div class="label" style="flex:1">参加者 ${V.players.length}人（順位順）。名前を書きかえて「変更」で直せます。</div><button class="b" id="csv">結果をCSVで保存</button></div>
   <table><tr><th></th><th>順位</th><th>名前</th><th>点数</th><th>正解</th><th></th></tr>
   ${V.players.map((p) => `<tr><td><span class="dot ${p.online ? "" : "off"}"></span></td><td>${p.rank}</td>
     <td><input type="text" value="${esc(p.name)}" data-id="${p.id}" maxlength="20"></td><td>${p.score}</td><td>${p.correct}</td>
     <td class="row" style="flex-wrap:nowrap"><button class="b" data-rename="${p.id}">変更</button><button class="b danger hold" data-del="${p.id}">長押しで削除</button></td></tr>`).join("")}</table></div>`;
   main.querySelectorAll("[data-rename]").forEach((b) => (b.onclick = () => cmd("rename", { id: b.dataset.rename, name: main.querySelector(`input[data-id="${b.dataset.rename}"]`).value })));
   main.querySelectorAll("[data-del]").forEach((b) => bindHold(b, () => cmd("removePlayer", { id: b.dataset.del })));
+  document.getElementById("csv").onclick = () => {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["順位", "名前", "点数", "正解数", "来て欲しい数字"], ...V.players.map((p) => [p.rank, p.name, p.score, p.correct, p.number ?? ""])];
+    const blob = new Blob(["\uFEFF" + rows.map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `結果_${roomName(room)}_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+  };
 }
 
 // ---- 数字 ----
@@ -293,7 +374,7 @@ function renderDev() {
   main.innerHTML = `
   <div class="card"><div class="hint">参加者のスマホに出る文言と色をここで変えられます。「保存」を押すと、参加者のスマホにすぐ反映されます。空にすると初期値に戻ります。<br>
   <code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数　に置きかわります。
-  <a href="/" target="_blank">参加者画面をひらく</a></div></div>
+  <a href="/?r=${room}" target="_blank">参加者画面をひらく</a></div></div>
   <div class="card"><div class="label">文言</div><div class="devgrid">
     ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def]]) => `<label for="t-${k}">${esc(label)}</label><input type="text" id="t-${k}" data-t="${k}" value="${esc(CFG.texts?.[k] ?? "")}" placeholder="${esc(def)}">`).join("")}
   </div></div>
