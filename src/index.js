@@ -78,8 +78,8 @@ export class Room extends DurableObject {
   }
 
   checkKey(key) {
-    const pw = normKey(this.env.HOST_PASSWORD);
-    return !!pw && normKey(key) === pw;
+    // 合言葉ログインはなし（ケイトさん判断 2026-12-08）
+    return true;
   }
 
   async fetch(request) {

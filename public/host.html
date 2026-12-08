@@ -401,13 +401,12 @@ function renderReset() {
     <button class="b danger hold" id="rs" style="margin-top:10px">長押しで点数をリセット</button></div>
   <div class="card"><b>全データをリセット（リハーサルのあと用）</b><div class="hint">参加者・回答・点数・数字を全部消します。問題と開発モードの設定は残ります。参加者はもう一度名前を入れ直します。</div>
     <button class="b danger hold" id="ra" style="margin-top:10px">長押しで全部リセット</button></div>
-  <div class="card"><div class="hint">この端末の合言葉を忘れる（ログアウト）</div><button class="b" id="lo" style="margin-top:8px">ログアウト</button></div>`;
+`;
   bindHold(document.getElementById("rs"), () => cmd("resetScores"), 1500);
   bindHold(document.getElementById("ra"), () => cmd("resetAll"), 2500);
-  document.getElementById("lo").onclick = () => { localStorage.removeItem("hostKey"); location.reload(); };
 }
 
-(async () => { if (!key || !(await login(key))) showLogin(); })();
+(async () => { try { await loadReg(); } catch {} connect(); })();
 </script>
 </body>
 </html>

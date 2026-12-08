@@ -1,6 +1,5 @@
 // イベント(部屋)の一覧とクイズセットの保管庫
 import { DurableObject } from "cloudflare:workers";
-const normKey = (v) => String(v ?? "").normalize("NFKC").trim().toLowerCase();
 
 function rid(n = 6) {
   const abc = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -34,8 +33,6 @@ export class Registry extends DurableObject {
       return json({ room: rooms.find((r) => r.id === id) || { id } });
     }
 
-    const pw = this.env.HOST_PASSWORD;
-    if (!normKey(pw) || normKey(decodeURIComponent(request.headers.get("x-key") || "")) !== normKey(pw)) return json({ error: "forbidden" }, 403);
     const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
     const name = (v, d) => String(v || "").trim().slice(0, 40) || d;
 
