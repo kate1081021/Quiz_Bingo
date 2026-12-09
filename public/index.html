@@ -7,11 +7,15 @@
 <title>クイズ</title>
 <script src="/config.js"></script>
 <style>
-  :root { --bg:#fff; --text:#1f2328; --sub:#8a8f98; --accent:#ff5a5f; --c1:#e8424f; --c2:#2f7de1; --c3:#e9a321; --c4:#2aa876; --good:#e8424f; --bad:#2f7de1; --f:1; }
+  :root { --bg:#fff; --text:#2b2f36; --sub:#8a8f98; --accent:#16a3dc; --c1:#f0465a; --c2:#2f86f0; --c3:#f3a712; --c4:#22b363; --good:#f0465a; --bad:#2f86f0; --f:1; --r:20px; --sh:1; --ff:"LINE Seed JP"; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
-    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;
+    font-family:var(--ff),-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;
+    font-synthesis:none;
     font-size:calc(17px * var(--f)); -webkit-user-select:none; user-select:none; }
+  html[data-pattern=dots] body { background-image:radial-gradient(color-mix(in srgb, var(--text) 7%, transparent) 2px, transparent 2.5px); background-size:22px 22px; }
+  html[data-pattern=stripe] body { background-image:repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 5%, transparent) 0 10px, transparent 10px 22px); }
+  html[data-pattern=grid] body { background-image:linear-gradient(color-mix(in srgb, var(--text) 6%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--text) 6%, transparent) 1px, transparent 1px); background-size:24px 24px; }
   #app { min-height:100%; display:flex; flex-direction:column; padding:max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
   .center { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:18px; }
   h1 { font-size:1.6em; margin:0; font-weight:800; }
@@ -19,27 +23,29 @@
   .huge { font-size:4.5em; font-weight:900; line-height:1; }
   .sub { color:var(--sub); }
   .qtext { font-size:1.35em; font-weight:700; line-height:1.6; white-space:pre-wrap; }
-  input { font:inherit; font-size:1.2em; width:100%; max-width:340px; padding:14px 16px; border:2px solid #e3e5e8; border-radius:14px; outline:none; text-align:center; background:#fff; color:var(--text); -webkit-user-select:text; user-select:text; }
+  input { font:inherit; font-size:1.2em; width:100%; max-width:340px; padding:14px 16px; border:2px solid color-mix(in srgb, var(--text) 15%, transparent); border-radius:min(var(--r), 16px); outline:none; text-align:center; background:#fff; color:var(--text); -webkit-user-select:text; user-select:text; }
   input:focus { border-color:var(--accent); }
   button { font:inherit; border:0; cursor:pointer; }
-  .btn { width:100%; max-width:340px; padding:16px; border-radius:14px; background:var(--accent); color:#fff; font-size:1.15em; font-weight:800; }
+  .btn { width:100%; max-width:340px; padding:16px; border-radius:var(--r); background:var(--accent); color:#fff; font-size:1.15em; font-weight:800; box-shadow:0 calc(5px * var(--sh)) 0 rgba(0,0,0,.2); transition:transform .06s, box-shadow .06s; }
+  .btn:active { transform:translateY(calc(4px * var(--sh))); box-shadow:0 calc(1px * var(--sh)) 0 rgba(0,0,0,.2); }
+  .btn.ghost { box-shadow:none; }
   .btn.ghost { background:transparent; color:var(--sub); font-weight:600; }
   .btn:disabled { opacity:.4; }
   .top { font-size:.95em; color:var(--sub); text-align:center; padding:4px 0 12px; line-height:1.5; white-space:pre-wrap; }
   .choices { flex:1; display:flex; flex-direction:column; gap:12px; }
-  .choice { flex:1; min-height:70px; border-radius:18px; color:#fff; font-size:1.45em; font-weight:800; padding:10px 16px; line-height:1.3; word-break:break-word; }
-  .choice:active { transform:scale(.98); }
+  .choice { flex:1; min-height:70px; border-radius:var(--r); box-shadow:0 calc(6px * var(--sh)) 0 rgba(0,0,0,.22); margin-bottom:calc(6px * var(--sh)); transition:transform .06s, box-shadow .06s; color:#fff; font-size:1.45em; font-weight:800; padding:10px 16px; line-height:1.3; word-break:break-word; }
+  .choice:active { transform:translateY(calc(5px * var(--sh))) scale(.99); box-shadow:0 calc(1px * var(--sh)) 0 rgba(0,0,0,.22); }
   .ox { flex-direction:row; }
   .ox .choice { font-size:6em; font-weight:900; }
   .k0{background:var(--c1)} .k1{background:var(--c2)} .k2{background:var(--c3)} .k3{background:var(--c4)}
-  .pill { display:inline-block; padding:10px 22px; border-radius:999px; color:#fff; font-weight:800; font-size:1.2em; }
+  .pill { display:inline-block; padding:10px 22px; border-radius:max(var(--r), 14px); box-shadow:0 calc(4px * var(--sh)) 0 rgba(0,0,0,.18); color:#fff; font-weight:800; font-size:1.2em; }
   .rank { width:100%; max-width:360px; list-style:none; padding:0; margin:0; text-align:left; }
-  .rank li { display:flex; gap:12px; align-items:center; padding:12px 4px; border-bottom:1px solid #eef0f2; font-size:1.1em; }
+  .rank li { display:flex; gap:12px; align-items:center; padding:12px 4px; border-bottom:1px solid color-mix(in srgb, var(--text) 10%, transparent); font-size:1.1em; }
   .rank .n { width:2.2em; font-weight:900; color:var(--accent); }
   .rank .nm { flex:1; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .rank .sc { color:var(--sub); }
   .numin { font-size:4em; font-weight:900; max-width:260px; padding:10px; letter-spacing:.05em; }
-  .timer { height:6px; background:#eef0f2; border-radius:3px; overflow:hidden; margin-bottom:12px; }
+  .timer { height:8px; background:color-mix(in srgb, var(--text) 10%, transparent); border-radius:3px; overflow:hidden; margin-bottom:12px; }
   .timer i { display:block; height:100%; background:var(--accent); transition:width .25s linear; }
   #conn { position:fixed; left:0; right:0; bottom:0; padding:8px calc(8px + env(safe-area-inset-bottom)); text-align:center; font-size:.85em; background:#fff7d6; color:#8a6d00; display:none; }
   .err { color:var(--good); font-size:.9em; min-height:1.2em; }
@@ -66,9 +72,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const t = (k, v) => esc(fill(T[k], v));
 
 function applyStyle() {
-  const r = document.documentElement.style;
-  for (const k of ["bg", "text", "sub", "accent", "c1", "c2", "c3", "c4", "good", "bad"]) r.setProperty("--" + k, cfg.style[k]);
-  r.setProperty("--f", parseFloat(cfg.style.font) || 1);
+  applyLook(cfg.style);
   document.querySelector('meta[name="theme-color"]').content = cfg.style.bg;
   document.title = T.title;
 }
@@ -84,7 +88,7 @@ async function connect() {
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
   ws.onclose = () => { setConn(true); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
 }
-function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+var send = function (o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function setConn(down) {
   const el = document.getElementById("conn");
   el.textContent = T.reconnecting;
@@ -219,8 +223,44 @@ function startTimer() {
   timerIv = setInterval(tick, 250);
 }
 
-applyStyle();
-connect();
+// 開発モードのプレビュー用: ?preview=1 のときはサーバーにつながず、主催画面から届く設定と見本の画面を出す
+const PREVIEW = new URLSearchParams(location.search).get("preview");
+const SAMPLE_Q = { type: "choice", text: "成人式の会場で、いちばん最初に鳴る音は？", choices: ["チャイム", "拍手", "ファンファーレ", "スマホの通知"] };
+function sampleState(screen) {
+  const me = { name: "ケイト", answer: null, rank: 3, score: 2400, number: null };
+  const base = { qn: 3, mode: "full", q: SAMPLE_Q, now: Date.now() };
+  const top = [["たろう", 3800], ["はなこ", 3100], ["ケイト", 2400], ["けんた", 1900], ["みさき", 1000]].map(([name, score], i) => ({ rank: i + 1, name, score }));
+  switch (screen) {
+    case "join": return { view: "join" };
+    case "lobby": return { s: { ...base, phase: "lobby" }, me };
+    case "question": return { s: { ...base, phase: "question" }, me };
+    case "answering": return { s: { ...base, phase: "answering", deadline: Date.now() + 12000, span: 20000 }, me };
+    case "ox": return { s: { ...base, phase: "answering", q: { type: "ox", text: "成人の日は1月の第2月曜日である", choices: ["○", "×"] } }, me };
+    case "correct": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 2 } };
+    case "wrong": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 0 } };
+    case "ranking": return { s: { ...base, phase: "ranking", top }, me };
+    case "number": return { s: { ...base, phase: "number" }, me };
+    case "numberSent": return { s: { ...base, phase: "number" }, me: { ...me, number: 42 } };
+  }
+  return { s: { ...base, phase: "lobby" }, me };
+}
+function showPreview(config, screen) {
+  cfg = makeConfig(config); T = cfg.texts; applyStyle();
+  const st = sampleState(screen);
+  clearInterval(timerIv);
+  if (st.view) { view = { screen: st.view }; render(); return; }
+  S = st.s; ME = st.me; sentAnswer = null; clockOffset = 0; view = { screen: "game" }; render();
+  if (S.deadline) { clearInterval(timerIv); const el = document.getElementById("tb"); if (el) el.style.width = "60%"; }
+}
+if (PREVIEW) {
+  send = () => {};
+  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "preview") showPreview(e.data.config, e.data.screen); });
+  showPreview({}, new URLSearchParams(location.search).get("screen") || "answering");
+  if (parent !== window) parent.postMessage({ type: "previewReady" }, location.origin);
+} else {
+  applyStyle();
+  connect();
+}
 </script>
 </body>
 </html>

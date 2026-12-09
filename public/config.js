@@ -28,18 +28,74 @@ window.DEFAULT_TEXTS = {
   reconnecting: ["通信が切れたとき", "つながり直しています…"],
 };
 
+// 見た目の初期値。[ラベル, 初期値, 種類]。種類: color / font / size / radius / onoff / pattern
 window.DEFAULT_STYLE = {
-  bg: ["背景の色", "#ffffff"],
-  text: ["文字の色", "#1f2328"],
-  sub: ["うすい文字の色", "#8a8f98"],
-  accent: ["メインの色（参加ボタンなど）", "#ff5a5f"],
-  c1: ["選択肢1の色", "#e8424f"],
-  c2: ["選択肢2の色", "#2f7de1"],
-  c3: ["選択肢3の色", "#e9a321"],
-  c4: ["選択肢4の色", "#2aa876"],
-  good: ["正解の色", "#e8424f"],
-  bad: ["不正解の色", "#2f7de1"],
-  font: ["文字の大きさ（倍率）", "1"],
+  fontFamily: ["文字の種類（フォント）", "lineseed", "font"],
+  font: ["文字の大きさ（倍率）", "1", "size"],
+  bg: ["背景の色", "#ffffff", "color"],
+  pattern: ["背景の模様", "dots", "pattern"],
+  text: ["文字の色", "#2b2f36", "color"],
+  sub: ["うすい文字の色", "#8a8f98", "color"],
+  accent: ["メインの色（参加ボタンなど）", "#16a3dc", "color"],
+  c1: ["選択肢1の色", "#f0465a", "color"],
+  c2: ["選択肢2の色", "#2f86f0", "color"],
+  c3: ["選択肢3の色", "#f3a712", "color"],
+  c4: ["選択肢4の色", "#22b363", "color"],
+  good: ["正解の色", "#f0465a", "color"],
+  bad: ["不正解の色", "#2f86f0", "color"],
+  radius: ["ボタンの角の丸み", "20", "radius"],
+  shadow: ["ボタンの立体感", "on", "onoff"],
+};
+
+// フォント候補（Google Fonts）。[表示名, CSSのフォント名, 読み込む太さ]
+window.FONTS = {
+  lineseed: ["LINE Seed", "LINE Seed JP", "400;700;800"],
+  mplus: ["まるゴシック（ゲーム機風）", "M PLUS Rounded 1c", "400;700;800;900"],
+  zenmaru: ["やさしい丸文字", "Zen Maru Gothic", "400;700;900"],
+  mochiy: ["ポップ太字", "Mochiy Pop One", ""],
+  dot: ["ドット文字（レトロゲーム）", "DotGothic16", ""],
+  dela: ["極太ゴシック", "Dela Gothic One", ""],
+  rocknroll: ["ロックンロール", "RocknRoll One", ""],
+  kiwi: ["手書きっぽい丸", "Kiwi Maru", "400;500"],
+  system: ["スマホの標準", "", ""],
+};
+
+window.PATTERNS = { none: "なし", dots: "水玉", stripe: "ななめ線", grid: "方眼" };
+window.RADII = { "6": "ほぼ四角", "12": "少し丸", "20": "丸", "40": "まんまる" };
+
+// 色テーマのプリセット。開発モードで1タップで当てられる
+window.THEMES = [
+  { name: "パーティー（白）", style: {} },
+  { name: "レトロドット", style: { fontFamily: "dot", bg: "#f6f1e3", pattern: "grid", text: "#1d1d1d", sub: "#7d7465", accent: "#d82800", c1: "#d82800", c2: "#0058f8", c3: "#e39b00", c4: "#00a03c", good: "#d82800", bad: "#0058f8", radius: "6", shadow: "on" } },
+  { name: "ポップ（赤）", style: { fontFamily: "mochiy", bg: "#fff8ec", pattern: "dots", text: "#3a2320", sub: "#9a8478", accent: "#e52521", c1: "#e52521", c2: "#049cd8", c3: "#f2a900", c4: "#43b047", good: "#e52521", bad: "#049cd8", radius: "20", shadow: "on" } },
+  { name: "ピンクふわふわ", style: { fontFamily: "zenmaru", bg: "#fff3f8", pattern: "dots", text: "#4a2d3c", sub: "#a88796", accent: "#f25c9a", c1: "#f25c9a", c2: "#5b8def", c3: "#f2a23c", c4: "#3dbb8a", good: "#f25c9a", bad: "#5b8def", radius: "40", shadow: "on" } },
+  { name: "森の冒険（緑）", style: { fontFamily: "zenmaru", bg: "#f3f6ec", pattern: "stripe", text: "#23301f", sub: "#7c8a72", accent: "#2f8f4e", c1: "#c4453a", c2: "#2f6fb0", c3: "#c9a227", c4: "#2f8f4e", good: "#c9a227", bad: "#6b7a8c", radius: "12", shadow: "on" } },
+  { name: "よる（ダーク）", style: { fontFamily: "lineseed", bg: "#15171e", pattern: "dots", text: "#f2f3f5", sub: "#8b919c", accent: "#3fc1f0", c1: "#f0465a", c2: "#2f86f0", c3: "#f3a712", c4: "#22b363", good: "#ffd23f", bad: "#8b919c", radius: "20", shadow: "on" } },
+  { name: "シンプル（v1）", style: { fontFamily: "system", bg: "#ffffff", pattern: "none", text: "#1f2328", sub: "#8a8f98", accent: "#ff5a5f", c1: "#e8424f", c2: "#2f7de1", c3: "#e9a321", c4: "#2aa876", good: "#e8424f", bad: "#2f7de1", radius: "20", shadow: "off" } },
+];
+
+// 見た目を画面に当てる（参加者画面・プレビュー共通）
+window.applyLook = function (st, doc = document) {
+  const r = doc.documentElement.style;
+  for (const k of ["bg", "text", "sub", "accent", "c1", "c2", "c3", "c4", "good", "bad"]) r.setProperty("--" + k, st[k]);
+  r.setProperty("--f", parseFloat(st.font) || 1);
+  r.setProperty("--r", (parseFloat(st.radius) || 0) + "px");
+  r.setProperty("--sh", st.shadow === "off" ? "0" : "1");
+  const f = FONTS[st.fontFamily] || FONTS.lineseed;
+  r.setProperty("--ff", f[1] ? `"${f[1]}"` : "system-ui");
+  doc.documentElement.dataset.pattern = st.pattern || "none";
+  loadFont(st.fontFamily, doc);
+};
+window.loadFont = function (id, doc = document) {
+  const f = FONTS[id];
+  if (!f || !f[1]) return;
+  const lid = "font-" + id;
+  if (doc.getElementById(lid)) return;
+  const l = doc.createElement("link");
+  l.id = lid;
+  l.rel = "stylesheet";
+  l.href = "https://fonts.googleapis.com/css2?family=" + f[1].replace(/ /g, "+") + (f[2] ? ":wght@" + f[2] : "") + "&display=swap";
+  doc.head.appendChild(l);
 };
 
 window.makeConfig = function (cfg) {

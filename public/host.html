@@ -57,6 +57,17 @@
   .login { max-width:340px; margin:80px auto; text-align:center; }
   .login input { width:100%; margin:12px 0; text-align:center; font-size:18px; }
   .devgrid { display:grid; grid-template-columns: 200px 1fr; gap:8px 12px; align-items:center; }
+  .devwrap { display:grid; grid-template-columns:1fr 300px; gap:14px; align-items:start; }
+  .pvcol { position:sticky; top:110px; }
+  .phone { width:300px; height:560px; border:10px solid #1f2328; border-radius:36px; overflow:hidden; background:#fff; box-shadow:0 8px 24px rgba(0,0,0,.12); }
+  .phone iframe { width:375px; height:724px; border:0; transform:scale(.7467); transform-origin:0 0; }
+  .pvtabs { display:flex; flex-wrap:wrap; gap:4px; justify-content:center; margin-top:10px; }
+  .pvtabs button { font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; border-radius:999px; padding:5px 10px; cursor:pointer; }
+  .pvtabs button.on { background:#1f2328; color:#fff; border-color:#1f2328; }
+  .themes { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .theme { font:inherit; font-weight:700; border:1px solid var(--line); border-radius:12px; padding:10px; cursor:pointer; display:flex; flex-direction:column; gap:8px; align-items:flex-start; text-align:left; }
+  .theme .sws { display:flex; gap:3px; } .theme .sws i { width:16px; height:16px; border-radius:50%; display:block; }
+  @media (max-width:760px) { .devwrap { grid-template-columns:1fr; } .pvcol { position:static; order:-1; display:flex; flex-direction:column; align-items:center; } .devgrid { grid-template-columns:1fr; } }
   .devgrid input[type=text] { width:100%; }
   .numgrid { display:flex; flex-wrap:wrap; gap:8px; }
   .numgrid span { background:#f2f3f5; border-radius:8px; padding:6px 10px; }
@@ -144,6 +155,8 @@ function render() {
   if (active && root.contains(active) && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.type !== "button"))) {
     updateLive(); return;
   }
+  // 開発モードで編集中は、見本の画面を作り直さない（ちらつき防止）
+  if (tab === "dev" && devDraft && devRoom === room && document.getElementById("pv")) { updateLive(); return; }
   const tabs = [["rooms", "イベント"], ["run", "進行"], ["questions", "問題"], ["players", "参加者"], ["numbers", "数字"], ["dev", "開発モード"], ["reset", "リセット"]];
   root.innerHTML = `
   <header><b>${esc(roomName(room))}</b>${room === REG.active ? '<span class="phase" style="background:var(--accent)">参加URLの行き先</span>' : ""}<span class="phase">${PH[s.phase] || s.phase}</span>
@@ -368,29 +381,65 @@ function renderNumbers() {
 }
 
 // ---- 開発モード ----
+// 編集中の内容は devDraft に持つ（参加者の出入りで画面が描き直されても消えない）
+let devDraft = null, devScreen = "answering", devRoom = null;
+const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["question", "問題"], ["answering", "回答"], ["ox", "○×"], ["correct", "正解"], ["wrong", "不正解"], ["ranking", "順位"], ["number", "数字"]];
+function draftStyle() { return makeConfig({ style: devDraft.style }).style; }
+function pushPreview() {
+  const f = document.getElementById("pv");
+  if (f && f.contentWindow) f.contentWindow.postMessage({ type: "preview", config: devDraft, screen: devScreen }, location.origin);
+}
+window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "previewReady") pushPreview(); });
+function devDirty() { return JSON.stringify(devDraft) !== JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} }); }
+function setStyle(k, v) {
+  if (String(v).toLowerCase() === String(DEFAULT_STYLE[k][1]).toLowerCase()) delete devDraft.style[k];
+  else devDraft.style[k] = v;
+  pushPreview(); markDirty();
+}
+function markDirty() { const el = document.getElementById("dirty"); if (el) el.style.visibility = devDirty() ? "visible" : "hidden"; }
+function styleInput(k, kind, val) {
+  if (kind === "color") return `<input type="color" data-s="${k}" value="${esc(val)}">`;
+  if (kind === "size") return `<input type="range" data-s="${k}" min="0.8" max="1.4" step="0.05" value="${esc(val)}" style="width:160px"> <span class="muted" id="sz">${(+val).toFixed(2)}倍</span>`;
+  const opts = kind === "font" ? Object.fromEntries(Object.entries(FONTS).map(([id, f]) => [id, f[0]])) : kind === "pattern" ? PATTERNS : kind === "radius" ? RADII : { on: "あり", off: "なし" };
+  return `<select data-s="${k}">${Object.entries(opts).map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+}
 function renderDev() {
   const main = document.getElementById("main");
-  const cur = makeConfig(CFG);
+  if (!devDraft || devRoom !== room) { devDraft = JSON.parse(JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} })); devRoom = room; }
+  const st = draftStyle();
+  for (const id in FONTS) loadFont(id);
+  const groups = [["文字", ["fontFamily", "font", "text", "sub"]], ["背景", ["bg", "pattern"]], ["ボタン", ["accent", "c1", "c2", "c3", "c4", "radius", "shadow"]], ["答え合わせ", ["good", "bad"]]];
   main.innerHTML = `
-  <div class="card"><div class="hint">参加者のスマホに出る文言と色をここで変えられます。「保存」を押すと、参加者のスマホにすぐ反映されます。空にすると初期値に戻ります。<br>
-  <code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数　に置きかわります。
-  <a href="/?r=${room}" target="_blank">参加者画面をひらく</a></div></div>
-  <div class="card"><div class="label">文言</div><div class="devgrid">
-    ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def]]) => `<label for="t-${k}">${esc(label)}</label><input type="text" id="t-${k}" data-t="${k}" value="${esc(CFG.texts?.[k] ?? "")}" placeholder="${esc(def)}">`).join("")}
+  <div class="devwrap">
+  <div>
+  <div class="card"><div class="label">テーマ（押すと全部の色とフォントが切りかわります）</div><div class="themes">
+    ${THEMES.map((th, i) => { const s2 = makeConfig({ style: th.style }).style; const f = FONTS[s2.fontFamily] || FONTS.lineseed;
+      return `<button class="theme" data-theme="${i}" style="background:${s2.bg};color:${s2.text};font-family:${f[1] ? `'${f[1]}',` : ""}system-ui">
+        <span class="sws">${["accent", "c1", "c2", "c3", "c4"].map((c) => `<i style="background:${s2[c]}"></i>`).join("")}</span><span>${esc(th.name)}</span></button>`; }).join("")}
   </div></div>
-  <div class="card"><div class="label">見た目</div><div class="devgrid">
-    ${Object.entries(DEFAULT_STYLE).map(([k, [label, def]]) => k === "font"
-      ? `<label>${esc(label)}</label><input type="number" step="0.05" min="0.7" max="1.6" data-s="${k}" value="${esc(cur.style[k])}" style="width:100px">`
-      : `<label>${esc(label)}</label><span class="row"><input type="color" data-s="${k}" value="${esc(cur.style[k])}"><button class="b" data-def="${k}" style="padding:4px 10px">初期値</button></span>`).join("")}
+  ${groups.map(([g, keys]) => `<div class="card"><div class="label">${g}</div><div class="devgrid">
+    ${keys.map((k) => { const [label, , kind] = DEFAULT_STYLE[k]; return `<label>${esc(label)}</label><span class="row">${styleInput(k, kind, st[k])}${k in devDraft.style ? `<button class="b" data-def="${k}" style="padding:4px 10px">初期値</button>` : ""}</span>`; }).join("")}
+  </div></div>`).join("")}
+  <div class="card"><div class="label">文言（空にすると初期値）　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
+    ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def]]) => `<label for="t-${k}">${esc(label)}</label><input type="text" id="t-${k}" data-t="${k}" value="${esc(devDraft.texts?.[k] ?? "")}" placeholder="${esc(def)}">`).join("")}
   </div></div>
-  <div class="row"><button class="b primary" id="save" style="width:auto;padding:14px 40px;font-size:16px">保存</button></div>`;
-  main.querySelectorAll("[data-def]").forEach((b) => (b.onclick = () => (main.querySelector(`[data-s="${b.dataset.def}"]`).value = DEFAULT_STYLE[b.dataset.def][1])));
-  document.getElementById("save").onclick = () => {
-    const texts = {}, style = {};
-    main.querySelectorAll("[data-t]").forEach((i) => { if (i.value.trim() !== "") texts[i.dataset.t] = i.value; });
-    main.querySelectorAll("[data-s]").forEach((i) => { if (String(i.value).toLowerCase() !== String(DEFAULT_STYLE[i.dataset.s][1]).toLowerCase()) style[i.dataset.s] = i.value; });
-    cmd("saveConfig", { config: { texts, style } });
-  };
+  </div>
+  <div class="pvcol">
+    <div class="phone"><iframe id="pv" src="/?preview=1&screen=${devScreen}" title="参加者画面の見本"></iframe></div>
+    <div class="pvtabs">${PREVIEW_SCREENS.map(([k, l]) => `<button class="${k === devScreen ? "on" : ""}" data-scr="${k}">${l}</button>`).join("")}</div>
+    <div class="row" style="justify-content:center;margin-top:10px">
+      <button class="b" id="undo">もとに戻す</button>
+      <button class="b primary" id="save" style="width:auto;padding:12px 30px;font-size:16px">保存して反映</button></div>
+    <div class="hint" id="dirty" style="text-align:center;margin-top:6px;visibility:${devDirty() ? "visible" : "hidden"}">まだ保存していません（参加者のスマホはそのまま）</div>
+  </div></div>`;
+  main.querySelectorAll("[data-theme]").forEach((b) => (b.onclick = () => { const size = devDraft.style.font; devDraft.style = {}; const next = { ...THEMES[b.dataset.theme].style, ...(size ? { font: size } : {}) }; for (const k in next) setStyle(k, next[k]); renderDev(); }));
+  main.querySelectorAll("[data-s]").forEach((i) => (i.oninput = () => { setStyle(i.dataset.s, i.value); if (i.dataset.s === "font") document.getElementById("sz").textContent = (+i.value).toFixed(2) + "倍"; }));
+  main.querySelectorAll("[data-def]").forEach((b) => (b.onclick = () => { delete devDraft.style[b.dataset.def]; pushPreview(); renderDev(); }));
+  main.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { if (i.value.trim() === "") delete devDraft.texts[i.dataset.t]; else devDraft.texts[i.dataset.t] = i.value; pushPreview(); markDirty(); }));
+  main.querySelectorAll("[data-scr]").forEach((b) => (b.onclick = () => { devScreen = b.dataset.scr; main.querySelectorAll("[data-scr]").forEach((x) => x.classList.toggle("on", x === b)); pushPreview(); }));
+  document.getElementById("undo").onclick = () => { devDraft = null; renderDev(); };
+  document.getElementById("save").onclick = () => { cmd("saveConfig", { config: devDraft }); devDraft = null; };
+  pushPreview();
 }
 
 // ---- リセット ----
