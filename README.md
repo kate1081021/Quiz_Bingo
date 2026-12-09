@@ -12,7 +12,7 @@
 npm install
 npx wrangler dev
 ```
-## 公開
+## 公開（mainに入ると Cloudflare Workers Builds で自動デプロイ）
 ```
 npx wrangler deploy
 ```
