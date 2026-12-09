@@ -439,7 +439,16 @@ export class Room extends DurableObject {
       case "importQuestions": {
         let text = msg.text || "";
         if (Array.isArray(msg.questions)) {
-          const questions = msg.questions.filter((q) => q && Array.isArray(q.choices) && q.choices.length >= 2 && q.answer >= 0 && q.answer < q.choices.length);
+          const questions = msg.questions
+            .filter((q) => q && Array.isArray(q.choices) && q.choices.length >= 2 && q.choices.length <= 4 && q.answer >= 0 && q.answer < q.choices.length)
+            .map((q) => ({
+              text: String(q.text ?? "").slice(0, 300),
+              type: q.type === "ox" ? "ox" : String(q.choices.length),
+              choices: q.type === "ox" ? ["○", "×"] : q.choices.map((c) => String(c ?? "").slice(0, 80)),
+              answer: q.answer | 0,
+              points: Math.round(+q.points) > 0 ? Math.min(100000, Math.round(+q.points)) : 1000,
+              speed: !!q.speed,
+            }));
           if (!questions.length) return err("問題がありません");
           return this.applyQuestions(ws, questions, []);
         }

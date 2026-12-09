@@ -72,6 +72,16 @@
   .numgrid { display:flex; flex-wrap:wrap; gap:8px; }
   .numgrid span { background:#f2f3f5; border-radius:8px; padding:6px 10px; }
   .hint { font-size:13px; color:var(--sub); line-height:1.6; }
+  .qcard.sel { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .qcard .qin { width:100%; margin-top:10px; }
+  .qcard .opt .qin { margin-top:0; }
+  .qcard .seg button { padding:6px 10px; }
+  button.mini { padding:5px 10px; }
+  button.ans { font:inherit; width:34px; height:34px; flex:none; border-radius:50%; border:2px solid var(--line); background:#fff; color:transparent; cursor:pointer; font-weight:800; }
+  button.ans:hover { color:#c9ccd1; }
+  button.ans.on { background:#2aa876; border-color:#2aa876; color:#fff; }
+  button.oxb { font-size:22px; padding:6px 22px; }
+  button.oxb.on { background:#2aa876; border-color:#2aa876; color:#fff; }
   code { background:#f2f3f5; padding:1px 5px; border-radius:4px; }
 </style>
 </head>
@@ -156,7 +166,7 @@ function render() {
     updateLive(); return;
   }
   // 開発モードで編集中は、見本の画面を作り直さない（ちらつき防止）
-  if (tab === "dev" && devDraft && devRoom === room && document.getElementById("pv")) { updateLive(); return; }
+  if (tab === "dev" && document.getElementById("pv") && (devPane === "quiz" ? qDraft && qRoom === room : devDraft && devRoom === room)) { updateLive(); return; }
   const tabs = [["rooms", "イベント"], ["run", "進行"], ["questions", "問題"], ["players", "参加者"], ["numbers", "数字"], ["dev", "開発モード"], ["reset", "リセット"]];
   root.innerHTML = `
   <header><b>${esc(roomName(room))}</b>${room === REG.active ? '<span class="phase" style="background:var(--accent)">参加URLの行き先</span>' : ""}<span class="phase">${PH[s.phase] || s.phase}</span>
@@ -170,6 +180,7 @@ function render() {
 
 function updateLive() {
   const el = (id) => document.getElementById(id);
+  markQDirty();
   if (el("h-total")) el("h-total").textContent = V.players.length;
   if (el("h-on")) el("h-on").textContent = V.players.filter((p) => p.online).length;
 }
@@ -306,6 +317,7 @@ function renderQuestions() {
   const main = document.getElementById("main");
   const list = preview ? preview.questions : V.questions;
   main.innerHTML = `
+  <div class="card row"><span style="flex:1">アプリの中で1問ずつ作る・直すなら</span><button class="b" id="goedit">開発モードで作る</button></div>
   <div class="card">
     <div class="label">スプレッドシートから読み込む</div>
     <div class="hint">Googleスプレッドシートで <b>ファイル → 共有 → ウェブに公開 → CSV</b> を選んで出たURLを貼るか、表の範囲をコピーして下の欄に貼り付けてください。<br>
@@ -332,6 +344,7 @@ function renderQuestions() {
       <td>${q.choices.map((c, j) => (j === q.answer ? `<b>${esc(c)}✔</b>` : esc(c))).join(" / ")}</td><td>${q.points}${q.speed ? "（早押し）" : ""}</td></tr>`).join("")}</table>
   </div>`;
   const $ = (id) => document.getElementById(id);
+  $("goedit").onclick = () => { tab = "dev"; devPane = "quiz"; localStorage.setItem("hostTab", tab); localStorage.setItem("devPane", devPane); render(); };
   const payload = () => { const url = $("url").value.trim(); localStorage.setItem("sheetUrl", url); const text = $("paste").value; return text.trim() ? { text } : { url }; };
   $("check").onclick = () => { const p = payload(); if (!p.text && !p.url) return toast("URLか表を入れてください"); window._lastImport = p; cmd("importQuestions", { ...p, dryRun: true }); };
   if ($("apply")) bindHold($("apply"), () => { cmd("importQuestions", window._lastImport); preview = null; });
@@ -387,7 +400,9 @@ const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["question", "
 function draftStyle() { return makeConfig({ style: devDraft.style }).style; }
 function pushPreview() {
   const f = document.getElementById("pv");
-  if (f && f.contentWindow) f.contentWindow.postMessage({ type: "preview", config: devDraft, screen: devScreen }, location.origin);
+  if (!f || !f.contentWindow) return;
+  if (devPane === "quiz") return f.contentWindow.postMessage({ type: "preview", config: devDraft || CFG, screen: qScreen, q: previewQ() }, location.origin);
+  f.contentWindow.postMessage({ type: "preview", config: devDraft, screen: devScreen }, location.origin);
 }
 window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "previewReady") pushPreview(); });
 function devDirty() { return JSON.stringify(devDraft) !== JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} }); }
@@ -403,8 +418,15 @@ function styleInput(k, kind, val) {
   const opts = kind === "font" ? Object.fromEntries(Object.entries(FONTS).map(([id, f]) => [id, f[0]])) : kind === "pattern" ? PATTERNS : kind === "radius" ? RADII : { on: "あり", off: "なし" };
   return `<select data-s="${k}">${Object.entries(opts).map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
+let devPane = localStorage.getItem("devPane") || "quiz";
 function renderDev() {
-  const main = document.getElementById("main");
+  const top = document.getElementById("main");
+  top.innerHTML = `<div class="seg" id="pane" style="margin-bottom:14px"><button data-p="quiz" class="${devPane === "quiz" ? "on" : ""}">問題を作る</button><button data-p="look" class="${devPane === "look" ? "on" : ""}">見た目・文言</button></div><div id="devbody"></div>`;
+  top.querySelectorAll("#pane button").forEach((b) => (b.onclick = () => { devPane = b.dataset.p; localStorage.setItem("devPane", devPane); renderDev(); }));
+  (devPane === "quiz" ? renderQuiz : renderLook)();
+}
+function renderLook() {
+  const main = document.getElementById("devbody");
   if (!devDraft || devRoom !== room) { devDraft = JSON.parse(JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} })); devRoom = room; }
   const st = draftStyle();
   for (const id in FONTS) loadFont(id);
@@ -440,6 +462,137 @@ function renderDev() {
   document.getElementById("undo").onclick = () => { devDraft = null; renderDev(); };
   document.getElementById("save").onclick = () => { cmd("saveConfig", { config: devDraft }); devDraft = null; };
   pushPreview();
+}
+
+// ---- 開発モード: 問題を作る ----
+// 編集中の問題は qDraft に持つ。「保存して反映」まで参加者には出ない
+const QTYPES = [["4", "4択"], ["3", "3択"], ["2", "2択"], ["ox", "○×"]];
+const eq = (text, type, c, answer, speed = false) => ({ text, type, c: [...c, "", "", "", ""].slice(0, 4), answer, points: 1000, speed });
+const QUIZ_TEMPLATES = [
+  ["4択クイズ 5問", [
+    eq("3年生の修学旅行の行き先は？", "4", ["京都", "奈良", "東京", "広島"], 0),
+    eq("給食で一番人気だったメニューは？", "4", ["揚げパン", "カレー", "ソフト麺", "冷凍みかん"], 0),
+    eq("3年の体育祭で優勝したクラスは？", "4", ["1組", "2組", "3組", "4組"], 0),
+    eq("学年で一番背が高かった先生は？", "4", ["A先生", "B先生", "C先生", "D先生"], 0),
+    eq("卒業式で歌った曲は？", "4", ["旅立ちの日に", "3月9日", "仰げば尊し", "YELL"], 0),
+  ]],
+  ["○×クイズ 5問", [
+    eq("成人の日は1月の第2月曜日である", "ox", [], 0),
+    eq("中学の制服はブレザーだった", "ox", [], 0),
+    eq("3年間でクラス替えは2回あった", "ox", [], 0),
+    eq("文化祭の合唱コンクールで3年1組が優勝した", "ox", [], 1),
+    eq("校庭に桜の木があった", "ox", [], 0),
+  ]],
+  ["早押しクイズ 3問", [
+    eq("早押し！担任の先生の口ぐせは？", "4", ["いいですか", "はい注目", "なるほどね", "以上"], 0, true),
+    eq("早押し！部活の数が一番多かったのは？", "3", ["運動部", "文化部", "同じくらい"], 0, true),
+    eq("早押し！中学の最寄り駅は？", "2", ["A駅", "B駅"], 0, true),
+  ]],
+  ["白紙から", [eq("", "4", [], -1)]],
+];
+let qDraft = null, qRoom = null, qSel = 0, qScreen = "answering";
+const QSCREENS = [["question", "問題"], ["answering", "回答"], ["correct", "正解"], ["wrong", "不正解"]];
+const toEdit = (q) => ({ text: q.text || "", type: q.type === "ox" ? "ox" : String(Math.min(4, Math.max(2, q.choices.length))),
+  c: q.type === "ox" ? ["", "", "", ""] : [0, 1, 2, 3].map((i) => q.choices[i] || ""), answer: q.answer, points: q.points || 1000, speed: !!q.speed });
+const choicesOf = (e) => (e.type === "ox" ? ["○", "×"] : e.c.slice(0, +e.type).map((c) => c.trim()));
+const toSave = (e) => ({ text: e.text.trim(), type: e.type, choices: choicesOf(e), answer: e.answer, points: Math.round(+e.points) > 0 ? Math.round(+e.points) : 1000, speed: !!e.speed });
+function qProblem(e) {
+  const ch = choicesOf(e), i = ch.findIndex((c) => !c);
+  if (i >= 0) return `選択肢${i + 1}が空です`;
+  if (!(e.answer >= 0 && e.answer < ch.length)) return "正解を選んでください";
+  return "";
+}
+function previewQ() {
+  const e = qDraft && qDraft[qSel];
+  if (!e) return null;
+  return { n: qSel + 1, text: e.text.trim() || "（問題文）", type: e.type === "ox" ? "ox" : "choice", choices: choicesOf(e).map((c, i) => c || `選択肢${i + 1}`), answer: e.answer };
+}
+const qDirty = () => qDraft && JSON.stringify(qDraft.map(toSave)) !== JSON.stringify(V.questions.map((q) => toSave(toEdit(q))));
+const hasProgress = () => V.state.qi >= 0 || V.players.some((p) => p.score > 0);
+function markQDirty() { const el = document.getElementById("qdirty"); if (el) el.style.visibility = qDirty() ? "visible" : "hidden"; }
+
+function renderQuiz() {
+  const main = document.getElementById("devbody");
+  if (!qDraft || qRoom !== room) { qDraft = V.questions.map(toEdit); qRoom = room; qSel = 0; }
+  main.innerHTML = `
+  <div class="devwrap">
+  <div>
+    <div class="card"><div class="label">お手本から始める（押すと下に入るので、書きかえて使ってください）</div>
+      <div class="row">${QUIZ_TEMPLATES.map(([name], i) => `<button class="b" data-tpl="${i}">${esc(name)}</button>`).join("")}</div></div>
+    <div id="qlist"></div>
+    <div class="row"><button class="b" id="qadd">＋ 問題を足す</button></div>
+  </div>
+  <div class="pvcol">
+    <div class="phone"><iframe id="pv" src="/?preview=1&screen=${qScreen}" title="参加者画面の見本"></iframe></div>
+    <div class="pvtabs">${QSCREENS.map(([k, l]) => `<button class="${k === qScreen ? "on" : ""}" data-qscr="${k}">${l}</button>`).join("")}</div>
+    <div class="row" style="justify-content:center;margin-top:10px">
+      <button class="b" id="qundo">もとに戻す</button>
+      <button class="b primary ${hasProgress() ? "hold" : ""}" id="qsave" style="width:auto;padding:12px 24px;font-size:16px">${hasProgress() ? "長押しで保存して反映" : "保存して反映"}</button></div>
+    <div class="hint" id="qdirty" style="text-align:center;margin-top:6px;visibility:${qDirty() ? "visible" : "hidden"}">まだ保存していません${hasProgress() ? "<br>保存すると回答と点数はリセットされます" : ""}</div>
+  </div></div>`;
+  const $ = (id) => document.getElementById(id);
+  main.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => {
+    const tpl = QUIZ_TEMPLATES[b.dataset.tpl][1].map((e) => JSON.parse(JSON.stringify(e)));
+    const empty = qDraft.every((e) => !e.text.trim() && e.c.every((c) => !c.trim()));
+    if (empty) { qDraft = tpl; qSel = 0; } else { qSel = qDraft.length; qDraft.push(...tpl); }
+    drawQList(true);
+  }));
+  $("qadd").onclick = () => { const last = qDraft[qDraft.length - 1]; qDraft.push(eq("", last ? last.type : "4", [], -1, last ? last.speed : false)); qSel = qDraft.length - 1; drawQList(true); };
+  main.querySelectorAll("[data-qscr]").forEach((b) => (b.onclick = () => { qScreen = b.dataset.qscr; main.querySelectorAll("[data-qscr]").forEach((x) => x.classList.toggle("on", x === b)); pushPreview(); }));
+  $("qundo").onclick = () => { qDraft = null; renderQuiz(); };
+  const save = () => {
+    if (!qDraft.length) return toast("問題がありません");
+    const bad = qDraft.findIndex((e) => qProblem(e));
+    if (bad >= 0) { qSel = bad; drawQList(true); return toast(`第${bad + 1}問: ${qProblem(qDraft[bad])}`); }
+    cmd("importQuestions", { questions: qDraft.map(toSave) });
+  };
+  if (hasProgress()) bindHold($("qsave"), save, 1200); else $("qsave").onclick = save;
+  drawQList(false);
+}
+
+function drawQList(scroll) {
+  const list = document.getElementById("qlist");
+  if (!list) return;
+  const n = qDraft.length;
+  list.innerHTML = qDraft.map((e, qi) => {
+    const ch = e.type === "ox" ? ["○", "×"] : e.c.slice(0, +e.type);
+    return `<div class="card qcard ${qi === qSel ? "sel" : ""}" data-q="${qi}">
+      <div class="row"><b>第${qi + 1}問</b>
+        <span class="seg">${QTYPES.map(([t, l]) => `<button data-type="${t}" class="${e.type === t ? "on" : ""}">${l}</button>`).join("")}</span>
+        <span style="margin-left:auto" class="row">
+          <button class="b mini" data-mv="-1" ${qi ? "" : "disabled"} title="上へ">↑</button><button class="b mini" data-mv="1" ${qi < n - 1 ? "" : "disabled"} title="下へ">↓</button>
+          <button class="b mini danger" data-rm title="この問題を消す">消す</button></span></div>
+      <input type="text" class="qin" data-f="text" value="${esc(e.text)}" placeholder="問題文（例：給食で一番人気だったメニューは？）" maxlength="200">
+      ${e.type === "ox"
+        ? `<div class="row" style="margin-top:10px"><span class="muted">正解は</span>${ch.map((c, i) => `<button class="b oxb ${e.answer === i ? "on" : ""}" data-ans="${i}">${c}</button>`).join("")}</div>`
+        : ch.map((c, i) => `<div class="opt"><button class="ans ${e.answer === i ? "on" : ""}" data-ans="${i}" title="これを正解にする">✔</button><span class="sw" style="background:${COLORS[i]}"></span>
+            <input type="text" class="qin" data-c="${i}" value="${esc(c)}" placeholder="選択肢${i + 1}" maxlength="40"></div>`).join("") +
+          `<div class="hint">正解の選択肢の ✔ を押してください</div>`}
+      <div class="row" style="margin-top:8px"><label class="row" style="gap:4px"><input type="number" data-f="points" value="${esc(e.points)}" min="1" step="100" style="width:90px">点</label>
+        <label class="row" style="gap:4px"><input type="checkbox" data-f="speed" ${e.speed ? "checked" : ""}>早押し（速いほど高得点）</label></div>
+    </div>`;
+  }).join("") || `<div class="card muted">まだ問題がありません。上のお手本か「＋ 問題を足す」から始めてください。</div>`;
+  list.querySelectorAll(".qcard").forEach((card) => {
+    const qi = +card.dataset.q, e = qDraft[qi];
+    const select = () => { if (qSel === qi) return; qSel = qi; list.querySelectorAll(".qcard").forEach((c) => c.classList.toggle("sel", c === card)); pushPreview(); };
+    card.addEventListener("focusin", select);
+    card.addEventListener("pointerdown", select);
+    const changed = () => { pushPreview(); markQDirty(); };
+    card.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => {
+      const was = e.type; e.type = b.dataset.type;
+      if (e.type === "ox" || was === "ox") e.answer = -1;
+      else if (e.answer >= +e.type) e.answer = -1;
+      qSel = qi; drawQList(); }));
+    card.querySelectorAll("[data-ans]").forEach((b) => (b.onclick = () => { e.answer = +b.dataset.ans; qSel = qi; drawQList(); }));
+    card.querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => { const to = qi + +b.dataset.mv; qDraft.splice(qi, 1); qDraft.splice(to, 0, e); qSel = to; drawQList(); }));
+    card.querySelector("[data-rm]").onclick = () => { qDraft.splice(qi, 1); qSel = Math.max(0, Math.min(qSel, qDraft.length - 1)); drawQList(); };
+    card.querySelector('[data-f="text"]').oninput = (ev) => { e.text = ev.target.value; changed(); };
+    card.querySelectorAll("[data-c]").forEach((i) => (i.oninput = () => { e.c[+i.dataset.c] = i.value; changed(); }));
+    card.querySelector('[data-f="points"]').oninput = (ev) => { e.points = ev.target.value; markQDirty(); };
+    card.querySelector('[data-f="speed"]').onchange = (ev) => { e.speed = ev.target.checked; markQDirty(); };
+  });
+  if (scroll) list.querySelector(".qcard.sel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  pushPreview(); markQDirty();
 }
 
 // ---- リセット ----
