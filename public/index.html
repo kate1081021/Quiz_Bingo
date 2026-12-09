@@ -84,9 +84,23 @@ async function connect() {
   loadPid();
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/ws?role=player&room=${encodeURIComponent(room)}&pid=${encodeURIComponent(pid)}`);
-  ws.onopen = () => { retry = 0; setConn(false); ws.send(JSON.stringify({ type: "hello" })); };
-  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-  ws.onclose = () => { setConn(true); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
+  const w = ws;
+  w.onopen = () => { retry = 0; pongAt = Date.now(); setConn(false); w.send(JSON.stringify({ type: "hello" })); };
+  w.onmessage = (e) => { if (e.data === "pong") { pongAt = Date.now(); return; } onMsg(JSON.parse(e.data)); };
+  w.onclose = () => { if (ws !== w) return; setConn(true); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
+}
+// 生存確認: 25秒ごとにping。返事が来なければ切れているので張り直す
+let pongAt = Date.now();
+setInterval(() => {
+  if (!ws || ws.readyState !== 1 || document.hidden) return;
+  if (Date.now() - pongAt > 60000) return reconnectNow();
+  ws.send("ping");
+}, 25000);
+function reconnectNow() {
+  const old = ws;
+  ws = null;
+  try { old && old.close(); } catch {}
+  setConn(true); retry = 0; connect();
 }
 var send = function (o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function setConn(down) {
@@ -94,7 +108,15 @@ function setConn(down) {
   el.textContent = T.reconnecting;
   el.style.display = down && view.screen !== "loading" ? "block" : "none";
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && ws && ws.readyState > 1) { retry = 0; connect(); } });
+// 画面に戻ってきたら、つながっているか確かめる（スリープ中に切れていることが多い）
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !ws) return;
+  if (ws.readyState > 1) return reconnectNow();
+  if (ws.readyState !== 1) return;
+  const sent = Date.now();
+  ws.send("ping");
+  setTimeout(() => { if (pongAt < sent && ws && ws.readyState === 1) reconnectNow(); }, 4000);
+});
 
 function onMsg(m) {
   if (m.type === "config") { cfg = makeConfig(m.config); T = cfg.texts; applyStyle(); render(); }
