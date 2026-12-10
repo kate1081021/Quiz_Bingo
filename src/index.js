@@ -1,6 +1,6 @@
 // 成人式クイズ: Worker + Durable Object (1部屋)
 import { DurableObject } from "cloudflare:workers";
-import { parseQuestions } from "./questions.js";
+import { parseQuestions, cleanQuestions } from "./questions.js";
 
 export { Registry } from "./registry.js";
 
@@ -359,7 +359,7 @@ export class Room extends DurableObject {
     }
   }
 
-  async applyQuestions(ws, questions, errors) {
+  async applyQuestions(ws, questions, errors, quiet) {
     const s = this.state;
     this.questions = questions;
         // 問題を入れ替えたら回答と進行はリセット(参加者は残す)
@@ -368,7 +368,7 @@ export class Room extends DurableObject {
     this.state = { ...initialState(), mode: s.mode, timer: s.timer };
     this.history = [];
     await this.ctx.storage.put("questions", questions);
-    this.send(ws, { type: "toast", message: `${questions.length}問を読み込みました` + (errors.length ? `（${errors.length}件の注意あり）` : "") });
+    if (!quiet) this.send(ws, { type: "toast", message: `${questions.length}問を読み込みました` + (errors.length ? `（${errors.length}件の注意あり）` : "") });
     return this.commit();
   }
 
@@ -460,9 +460,8 @@ export class Room extends DurableObject {
       case "importQuestions": {
         let text = msg.text || "";
         if (Array.isArray(msg.questions)) {
-          const questions = msg.questions.filter((q) => q && Array.isArray(q.choices) && q.choices.length >= 2 && q.answer >= 0 && q.answer < q.choices.length);
-          if (!questions.length) return err("問題がありません");
-          return this.applyQuestions(ws, questions, []);
+          // 枠が空のときは問題なしにする（前の問題が残ると紛らわしいので）
+          return this.applyQuestions(ws, cleanQuestions(msg.questions), [], msg.quiet);
         }
         if (msg.url) {
           try {
