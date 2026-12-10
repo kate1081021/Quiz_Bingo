@@ -180,6 +180,10 @@ function cmd(action, extra = {}) {
   if (!ws || ws.readyState !== 1) return toast("つながっていません");
   ws.send(JSON.stringify({ type: "cmd", action, ...extra }));
 }
+// 参加者 = 今つながっている人だけ（切れた人は数えない。つなぎ直せば点数ごと戻る）
+const joined = () => V.players.filter((p) => p.online);
+// 人数を最新に保つため定期的に取り直す
+setInterval(() => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hello" })); }, 20000);
 function onMsg(m) {
   if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); autoSync(); render(); }
   else if (m.type === "toast") toast(m.message);
@@ -200,7 +204,7 @@ function bindHold(el, fn, ms = 900) {
 
 function render() {
   if (!V) { root.innerHTML = `<div class="login muted">接続中…</div>`; return; }
-  const s = V.state, total = V.players.length, on = V.players.filter((p) => p.online).length;
+  const s = V.state, total = joined().length;
   // 入力中の欄は再描画で消さない
   const active = document.activeElement;
   if (active && root.contains(active) && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.type !== "button"))) {
@@ -211,7 +215,7 @@ function render() {
   const tabs = [["rooms", "イベント"], ["run", "進行"], ["questions", "問題"], ["players", "参加者"], ["numbers", "数字"], ["dev", "開発モード"], ["reset", "リセット"]];
   root.innerHTML = `
   <header><b>${esc(roomName(room))}</b>${room === REG.active ? '<span class="phase" style="background:var(--accent)">参加URLの行き先</span>' : ""}<span class="phase">${PH[s.phase] || s.phase}</span>
-    <span class="stat">参加 <strong id="h-total">${total}</strong>人（接続中 <span id="h-on">${on}</span>）</span>
+    <span class="stat">参加 <strong id="h-total">${total}</strong>人</span>
     <span class="stat" style="margin-left:auto"><span class="dot ${online ? "" : "off"}"></span>${online ? "接続OK" : "再接続中…"}</span></header>
   <nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</nav>
   <main id="main"></main>`;
@@ -222,8 +226,7 @@ function render() {
 function updateLive() {
   const el = (id) => document.getElementById(id);
   markQDirty();
-  if (el("h-total")) el("h-total").textContent = V.players.length;
-  if (el("h-on")) el("h-on").textContent = V.players.filter((p) => p.online).length;
+  if (el("h-total")) el("h-total").textContent = joined().length;
 }
 
 // ---- イベント ----
@@ -302,7 +305,7 @@ function renderRun() {
           <div class="qtext">${esc(q.text) || '<span class="muted">（問題文なし）</span>'}</div>
           ${q.choices.map((c, i) => `<div class="opt ${i === q.answer ? "ok" : ""}"><span class="sw" style="background:${COLORS[i]}"></span><span class="tx">${esc(c)}${i === q.answer ? "　✔正解" : ""}</span>
             <span class="bar"><i style="width:${(V.counts[i] / totalAns) * 100}%;background:${COLORS[i]}"></i></span><span class="ct">${V.counts[i]}</span></div>`).join("")}
-          <div class="row" style="margin-top:10px"><span>回答 <b id="ansc">${V.answeredCount}</b> / 接続中 ${V.players.filter((p) => p.online).length}人</span>
+          <div class="row" style="margin-top:10px"><span>回答 <b id="ansc">${V.answeredCount}</b> / 参加 ${joined().length}人</span>
           ${s.phase === "answering" && s.deadline ? `<span style="margin-left:auto" class="big-time" id="cd"></span>` : ""}</div>`
         : `<div class="muted">${s.phase === "ranking" ? "順位を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "number" ? "参加者が数字を送信できます。「数字」タブで確認できます。" : "参加者は待機画面です。"}</div>`}
       </div>
@@ -406,9 +409,9 @@ function renderQuestions() {
 // ---- 参加者 ----
 function renderPlayers() {
   const main = document.getElementById("main");
-  main.innerHTML = `<div class="card"><div class="row"><div class="label" style="flex:1">参加者 ${V.players.length}人（順位順）。名前を書きかえて「変更」で直せます。</div><button class="b" id="csv">結果をCSVで保存</button></div>
-  <table><tr><th></th><th>順位</th><th>名前</th><th>点数</th><th>正解</th><th></th></tr>
-  ${V.players.map((p) => `<tr><td><span class="dot ${p.online ? "" : "off"}"></span></td><td>${p.rank}</td>
+  main.innerHTML = `<div class="card"><div class="row"><div class="label" style="flex:1">参加者 ${joined().length}人（順位順）。名前を書きかえて「変更」で直せます。</div><button class="b" id="csv">結果をCSVで保存</button></div>
+  <table><tr><th>順位</th><th>名前</th><th>点数</th><th>正解</th><th></th></tr>
+  ${joined().map((p) => `<tr><td>${p.rank}</td>
     <td><input type="text" value="${esc(p.name)}" data-id="${p.id}" maxlength="20"></td><td>${p.score}</td><td>${p.correct}</td>
     <td class="row" style="flex-wrap:nowrap"><button class="b" data-rename="${p.id}">変更</button><button class="b danger hold" data-del="${p.id}">長押しで削除</button></td></tr>`).join("")}</table></div>`;
   main.querySelectorAll("[data-rename]").forEach((b) => (b.onclick = () => cmd("rename", { id: b.dataset.rename, name: main.querySelector(`input[data-id="${b.dataset.rename}"]`).value })));
@@ -430,7 +433,7 @@ function renderNumbers() {
   withNum.forEach((p) => (count[p.number] = (count[p.number] || 0) + 1));
   const sorted = Object.entries(count).sort((a, b) => +a[0] - +b[0]);
   main.innerHTML = `
-  <div class="card"><div class="row"><span>送信 <b>${withNum.length}</b> / ${V.players.length}人</span>
+  <div class="card"><div class="row"><span>送信 <b>${withNum.length}</b>人</span>
     <button class="b" id="num" style="margin-left:auto" ${V.state.phase === "number" ? "disabled" : ""}>数字の受付を始める</button>
     ${V.state.phase === "number" ? `<button class="b" id="stop">受付を終えて待機画面へ</button>` : ""}</div></div>
   <div class="card"><div class="label">数字ごとの人数</div><div class="numgrid">${sorted.map(([n, c]) => `<span><b>${esc(n)}</b> × ${c}</span>`).join("") || '<span class="muted">まだありません</span>'}</div></div>

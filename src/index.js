@@ -24,6 +24,9 @@ export const normKey = (v) => String(v ?? "").normalize("NFKC").trim().toLowerCa
 
 const DEFAULT_LIMIT = 20; // 早押しで制限時間なしのときの基準秒数
 const HISTORY_MAX = 30;
+// スマホは25秒ごとに"ping"を送る(サーバーは起きずに"pong"を自動返信)。
+// これより長く音沙汰がない接続は切れたものとみなして閉じる。
+const STALE_MS = 70 * 1000;
 
 function rid() {
   const a = new Uint8Array(9);
@@ -50,6 +53,7 @@ export class Room extends DurableObject {
     super(ctx, env);
     this.env = env;
     this.hostTimer = null;
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
       const st = this.ctx.storage;
       this.state = (await st.get("state")) || initialState();
@@ -94,7 +98,7 @@ export class Room extends DurableObject {
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server, [role]);
       const pid = url.searchParams.get("pid") || "";
-      server.serializeAttachment({ role, pid: role === "player" && this.players.has(pid) ? pid : "" });
+      server.serializeAttachment({ role, pid: role === "player" && this.players.has(pid) ? pid : "", at: Date.now() });
       return new Response(null, { status: 101, webSocket: client });
     }
     if (url.pathname === "/api/check") {
@@ -128,7 +132,28 @@ export class Room extends DurableObject {
     } catch {}
     this.scheduleHost();
   }
-  async webSocketError() {}
+  async webSocketError(ws) {
+    return this.webSocketClose(ws);
+  }
+
+  // 今つながっている参加者のpid。返事のない古い接続はここで閉じる
+  onlinePids() {
+    const now = Date.now();
+    const online = new Set();
+    for (const ws of this.ctx.getWebSockets("player")) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const a = ws.deserializeAttachment() || {};
+      const last = Math.max(a.at || 0, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0);
+      if (now - last > STALE_MS) {
+        try {
+          ws.close(1000, "stale");
+        } catch {}
+        continue;
+      }
+      if (a.pid && this.players.has(a.pid)) online.add(a.pid);
+    }
+    return online;
+  }
 
   send(ws, obj) {
     try {
@@ -158,7 +183,7 @@ export class Room extends DurableObject {
         this.players.set(p.id, p);
         await this.ctx.storage.put("p:" + p.id, p);
       }
-      ws.serializeAttachment({ role: "player", pid: p.id });
+      ws.serializeAttachment({ role: "player", pid: p.id, at: Date.now() });
       this.send(ws, { type: "joined", pid: p.id });
       this.sendPlayerState(ws, p.id);
       this.scheduleHost();
@@ -295,11 +320,7 @@ export class Room extends DurableObject {
   hostView() {
     const s = this.state;
     const scores = this.computeScores();
-    const online = new Set();
-    for (const ws of this.ctx.getWebSockets("player")) {
-      const a = ws.deserializeAttachment();
-      if (a?.pid) online.add(a.pid);
-    }
+    const online = this.onlinePids();
     const cur = this.ans(s.qi);
     const counts = (this.questions[s.qi]?.choices || []).map(() => 0);
     for (const a of cur.values()) if (counts[a.c] !== undefined) counts[a.c]++;
@@ -480,7 +501,7 @@ export class Room extends DurableObject {
         this.players.clear();
         this.state = { ...initialState(), mode: s.mode, timer: s.timer };
         this.history = [];
-        for (const w of this.ctx.getWebSockets("player")) w.serializeAttachment({ role: "player", pid: "" });
+        for (const w of this.ctx.getWebSockets("player")) w.serializeAttachment({ ...(w.deserializeAttachment() || {}), role: "player", pid: "" });
         this.send(ws, { type: "toast", message: "全データをリセットしました" });
         return this.commit();
       }
