@@ -57,29 +57,38 @@
 <script>
 let cfg = makeConfig({});
 let T = cfg.texts;
-const fixedRoom = (new URLSearchParams(location.search).get("r") || "").replace(/[^A-Za-z0-9_-]/g, "");
+// 枠のURL: https://…/X680x0 または ?r=X680x0
+const fixedRoom = (new URLSearchParams(location.search).get("r") || location.pathname.replace(/^\/+|\/+$/g, "").replace(/\.html$/, "").replace(/^index$/, "")).replace(/[^A-Za-z0-9_-]/g, "");
+let GROUP = "";
 let room = fixedRoom || "main";
 let pid = "";
 const pidKey = () => "pid:" + room;
 function loadPid() { pid = localStorage.getItem(pidKey()) || (room === "main" ? localStorage.getItem("pid") || "" : ""); }
 let view = { screen: "loading" };
+let resolved = false;
 let S = null, ME = null, clockOffset = 0;
 let pendingName = "", numDraft = "", sentAnswer = null;
 let ws, retry = 0, timerIv = null;
 
 const $app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const t = (k, v) => esc(fill(T[k], v));
+const t = (k, v) => esc(fill(T[k], { group: GROUP, ...v }));
 
 function applyStyle() {
   applyLook(cfg.style);
   document.querySelector('meta[name="theme-color"]').content = cfg.style.bg;
-  document.title = T.title;
+  document.title = fill(T.title, { group: GROUP });
 }
 
 async function connect() {
   if (!fixedRoom) {
     try { const r = await (await fetch("/api/active", { cache: "no-store" })).json(); room = r.room.id || "main"; } catch {}
+  } else if (!resolved) {
+    try {
+      const r = await fetch("/api/resolve?r=" + encodeURIComponent(fixedRoom), { cache: "no-store" });
+      if (r.ok) { const g = await r.json(); room = g.id; GROUP = g.name; resolved = true; applyStyle(); }
+      else if (r.status === 404) { $app.innerHTML = `<div class="center"><div class="sub">URLがまちがっているようです。<br>配られたURLかQRコードからもう一度開いてください。</div></div>`; return; }
+    } catch {}
   }
   loadPid();
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -247,7 +256,7 @@ function startTimer() {
 
 // 開発モードのプレビュー用: ?preview=1 のときはサーバーにつながず、主催画面から届く設定と見本の画面を出す
 const PREVIEW = new URLSearchParams(location.search).get("preview");
-const SAMPLE_Q = { type: "choice", text: "成人式の会場で、いちばん最初に鳴る音は？", choices: ["チャイム", "拍手", "ファンファーレ", "スマホの通知"] };
+const SAMPLE_Q = { type: "choice", text: "日本でいちばん高い山は？", choices: ["富士山", "北岳", "奥穂高岳", "槍ヶ岳"] };
 function sampleState(screen, q) {
   const me = { name: "ケイト", answer: null, rank: 3, score: 2400, number: null };
   const base = { qn: q?.n || 3, mode: "full", q: q || SAMPLE_Q, now: Date.now() };
@@ -267,7 +276,7 @@ function sampleState(screen, q) {
     case "lobby": return { s: { ...base, phase: "lobby" }, me };
     case "question": return { s: { ...base, phase: "question" }, me };
     case "answering": return { s: { ...base, phase: "answering", deadline: Date.now() + 12000, span: 20000 }, me };
-    case "ox": return { s: { ...base, phase: "answering", q: { type: "ox", text: "成人の日は1月の第2月曜日である", choices: ["○", "×"] } }, me };
+    case "ox": return { s: { ...base, phase: "answering", q: { type: "ox", text: "タコの足は10本である", choices: ["○", "×"] } }, me };
     case "correct": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 2 } };
     case "wrong": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 0 } };
     case "ranking": return { s: { ...base, phase: "ranking", top }, me };
@@ -286,7 +295,7 @@ function showPreview(config, screen, q) {
 }
 if (PREVIEW) {
   send = () => {};
-  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "preview") showPreview(e.data.config, e.data.screen, e.data.q); });
+  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "preview") (GROUP = e.data.group || GROUP), showPreview(e.data.config, e.data.screen, e.data.q); });
   showPreview({}, new URLSearchParams(location.search).get("screen") || "answering");
   if (parent !== window) parent.postMessage({ type: "previewReady" }, location.origin);
 } else {
