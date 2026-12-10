@@ -1,8 +1,12 @@
 // イベント(部屋)の一覧と、問題の「枠」の保管庫
-// 枠 = 問題の入れ物（例: X680x0同好会 / 北中成人式）。イベントは枠を1つ選ぶと、その枠の問題が出る
+// 枠 = 問題の入れ物（例: X680x0同好会）。枠ごとに主催画面・参加URL・参加者・点数が分かれる
 import { DurableObject } from "cloudflare:workers";
 import { parseQuestions, cleanQuestions } from "./questions.js";
-import { DEFAULT_GROUPS, SEED_CSV } from "./seed.js";
+import { DEFAULT_GROUPS, DEFAULT_SLUGS, SEED_CSV, SEED2_CSV } from "./seed.js";
+
+// URLの名前: 英数字と - _ だけ。ほかの画面のURLと被る名前は使えない
+const RESERVED = ["host", "api", "ws", "index", "config", "preview"];
+const cleanSlug = (v) => String(v || "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 30);
 
 function rid(n = 6) {
   const abc = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -28,7 +32,26 @@ export class Registry extends DurableObject {
       for (const s of (await this.ctx.storage.get("sets")) || []) g.push({ id: s.id, name: s.name, questions: s.questions || [] });
       await this.ctx.storage.put("groups", g);
     }
+    let changed = false;
+    for (const x of g) if (!x.slug) { x.slug = this.freeSlug(g, DEFAULT_SLUGS[x.name] || x.id); changed = true; }
+    if (!(await this.ctx.storage.get("seed2"))) {
+      for (const [name, csv] of Object.entries(SEED2_CSV)) {
+        const x = g.find((y) => y.name === name);
+        if (!x) continue;
+        for (const q of parseQuestions(csv).questions) if (!x.questions.some((y) => y.text === q.text)) x.questions.push(q);
+      }
+      await this.ctx.storage.put("seed2", true);
+      changed = true;
+    }
+    if (changed) await this.ctx.storage.put("groups", g);
     return g;
+  }
+  freeSlug(groups, want, selfId) {
+    let base = cleanSlug(want) || rid();
+    if (RESERVED.includes(base.toLowerCase())) base += "-1";
+    let s = base, i = 2;
+    while (groups.some((x) => x.id !== selfId && (x.slug || "").toLowerCase() === s.toLowerCase())) s = `${base}-${i++}`;
+    return s;
   }
   async active() {
     return (await this.ctx.storage.get("active")) || "main";
@@ -40,6 +63,12 @@ export class Registry extends DurableObject {
     const st = this.ctx.storage;
     const json = (o, status = 200) => Response.json(o, { status });
 
+    if (path === "/api/resolve") {
+      // URLの名前（または枠のid）から枠を探す。参加画面が使う
+      const r = String(url.searchParams.get("r") || "").toLowerCase();
+      const g = (await this.groups()).find((x) => x.id === r || (x.slug || "").toLowerCase() === r);
+      return g ? json({ id: g.id, name: g.name, slug: g.slug }) : json({ error: "not found" }, 404);
+    }
     if (path === "/api/active") {
       const rooms = await this.rooms();
       const id = await this.active();
@@ -79,6 +108,7 @@ export class Registry extends DurableObject {
     if (path === "/api/groups" && request.method === "POST") {
       const groups = await this.groups();
       const g = { id: rid(), name: name(body.name, "新しい枠"), questions: [] };
+      g.slug = this.freeSlug(groups, body.slug || g.id);
       groups.push(g);
       await st.put("groups", groups);
       return json({ group: g });
@@ -88,6 +118,13 @@ export class Registry extends DurableObject {
       const g = groups.find((x) => x.id === body.id);
       if (!g) return json({ error: "枠が見つかりません" }, 404);
       g.name = name(body.name, g.name);
+      if (body.slug !== undefined) {
+        const want = cleanSlug(body.slug);
+        if (!want) return json({ error: "URLの名前は英数字で入れてください" }, 400);
+        if (RESERVED.includes(want.toLowerCase())) return json({ error: `「${want}」はURLの名前に使えません` }, 400);
+        if (groups.some((x) => x.id !== g.id && (x.slug || "").toLowerCase() === want.toLowerCase())) return json({ error: `「${want}」はほかの枠で使っています` }, 400);
+        g.slug = want;
+      }
       await st.put("groups", groups);
       return json({ group: g });
     }

@@ -99,12 +99,14 @@ let ws, retry = 0, online = false, clockOffset = 0, tickIv = null, preview = nul
 let topN = 5;
 // 主催画面は枠ごとにURLが分かれている: /host.html?r=<枠id>（参加は /?r=<枠id>）。URLに無いときは枠の一覧を出す
 const FIXED = (new URLSearchParams(location.search).get("r") || "").replace(/[^A-Za-z0-9_-]/g, "");
-let room = FIXED;
+let room = FIXED; // 読み込み後、URLの名前から枠のidにそろえる
+const findGroup = (r) => REG.groups.find((g) => g.id === r || (g.slug || "").toLowerCase() === String(r).toLowerCase());
 let REG = { rooms: [], active: "main", groups: [] };
 // ---- 枠（問題の入れ物）。イベントは枠を1つ選ぶと、その枠の問題が出る ----
 const groupOf = (gid) => REG.groups.find((g) => g.id === gid);
 const roomGroup = () => (groupOf(room) ? room : REG.rooms.find((r) => r.id === room)?.group || "");
-const hostUrl = (id) => location.origin + "/host.html?r=" + id;
+const slugOf = (id) => groupOf(id)?.slug || id;
+const hostUrl = (id) => location.origin + "/host.html?r=" + slugOf(id);
 const normQs = (qs) => JSON.stringify((qs || []).map((q) => toSave(toEdit(q))));
 const groupOutdated = () => { const g = groupOf(roomGroup()); return !!(g && V && normQs(g.questions) !== normQs(V.questions)); };
 // 回答がまだ無いイベントは、枠の中身が変わっていたら自動で最新にする
@@ -132,7 +134,7 @@ async function api(path, body) {
 }
 async function loadReg() { REG = await api("/api/rooms"); }
 const roomName = (id) => groupOf(id)?.name || REG.rooms.find((x) => x.id === id)?.name || id;
-const joinUrl = (id) => location.origin + "/?r=" + id;
+const joinUrl = (id) => groupOf(id) ? location.origin + "/" + slugOf(id) : location.origin + "/?r=" + id;
 const root = document.getElementById("root");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const PH = { lobby: "待機中", question: "問題を表示中", answering: "回答受付中", closed: "締め切り", reveal: "答え合わせ", ranking: "順位発表", number: "数字の受付中" };
@@ -231,9 +233,11 @@ function renderMenu() {
   root.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("コピーしました"); } catch { toast(b.dataset.copy); } }));
   root.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = () => {
     const td = b.closest("tr").querySelector("td"), g = groupOf(b.dataset.ren);
-    td.innerHTML = `<div class="row"><input type="text" value="${esc(g.name)}" maxlength="40"><button class="b">保存</button></div>`;
-    td.querySelector("input").focus();
-    td.querySelector("button").onclick = async () => { await api("/api/groups/rename", { id: g.id, name: td.querySelector("input").value }); await loadReg(); renderMenu(); };
+    td.innerHTML = `<div class="row"><label class="row" style="gap:4px">名前 <input type="text" id="rn" value="${esc(g.name)}" maxlength="40"></label>
+      <label class="row" style="gap:4px">URL <span class="muted">${esc(location.origin)}/</span><input type="text" id="rs" value="${esc(g.slug)}" maxlength="30" style="width:130px"></label><button class="b">保存</button></div>
+      <div class="hint">URLは英数字と - _ が使えます。変えると前のURLは使えなくなります。</div>`;
+    td.querySelector("#rn").focus();
+    td.querySelector("button").onclick = async () => { await api("/api/groups/rename", { id: g.id, name: td.querySelector("#rn").value, slug: td.querySelector("#rs").value }); await loadReg(); renderMenu(); toast("保存しました"); };
   }));
   root.querySelectorAll("[data-del]").forEach((b) => bindHold(b, async () => { const g = groupOf(b.dataset.del); await api("/api/groups/delete", { id: g.id }); await loadReg(); renderMenu(); toast(`「${g.name}」を消しました`); }, 1800));
 }
@@ -412,8 +416,8 @@ function draftStyle() { return makeConfig({ style: devDraft.style }).style; }
 function pushPreview() {
   const f = document.getElementById("pv");
   if (!f || !f.contentWindow) return;
-  if (devPane === "quiz") return f.contentWindow.postMessage({ type: "preview", config: devDraft || CFG, screen: qScreen, q: previewQ() }, location.origin);
-  f.contentWindow.postMessage({ type: "preview", config: devDraft, screen: devScreen }, location.origin);
+  if (devPane === "quiz") return f.contentWindow.postMessage({ type: "preview", config: devDraft || CFG, screen: qScreen, q: previewQ(), group: roomName(room) }, location.origin);
+  f.contentWindow.postMessage({ type: "preview", config: devDraft, screen: devScreen, group: roomName(room) }, location.origin);
 }
 window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "previewReady") pushPreview(); });
 function devDirty() { return JSON.stringify(devDraft) !== JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} }); }
@@ -453,7 +457,7 @@ function renderLook() {
   ${groups.map(([g, keys]) => `<div class="card"><div class="label">${g}</div><div class="devgrid">
     ${keys.map((k) => { const [label, , kind] = DEFAULT_STYLE[k]; return `<label>${esc(label)}</label><span class="row">${styleInput(k, kind, st[k])}${k in devDraft.style ? `<button class="b" data-def="${k}" style="padding:4px 10px">初期値</button>` : ""}</span>`; }).join("")}
   </div></div>`).join("")}
-  <div class="card"><div class="label">文言（空にすると初期値）　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
+  <div class="card"><div class="label">文言（空にすると初期値）　<code>{group}</code> 枠の名前　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
     ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def]]) => `<label for="t-${k}">${esc(label)}</label><input type="text" id="t-${k}" data-t="${k}" value="${esc(devDraft.texts?.[k] ?? "")}" placeholder="${esc(def)}">`).join("")}
   </div></div>
   </div>
@@ -481,23 +485,23 @@ const QTYPES = [["4", "4択"], ["3", "3択"], ["2", "2択"], ["ox", "○×"]];
 const eq = (text, type, c, answer, speed = false) => ({ text, type, c: [...c, "", "", "", ""].slice(0, 4), answer, points: 1000, speed });
 const QUIZ_TEMPLATES = [
   ["4択クイズ 5問", [
-    eq("3年生の修学旅行の行き先は？", "4", ["京都", "奈良", "東京", "広島"], 0),
-    eq("給食で一番人気だったメニューは？", "4", ["揚げパン", "カレー", "ソフト麺", "冷凍みかん"], 0),
-    eq("3年の体育祭で優勝したクラスは？", "4", ["1組", "2組", "3組", "4組"], 0),
-    eq("学年で一番背が高かった先生は？", "4", ["A先生", "B先生", "C先生", "D先生"], 0),
-    eq("卒業式で歌った曲は？", "4", ["旅立ちの日に", "3月9日", "仰げば尊し", "YELL"], 0),
+    eq("日本でいちばん高い山は？", "4", ["富士山", "北岳", "奥穂高岳", "槍ヶ岳"], 0),
+    eq("1年でいちばん昼が長い日は？", "4", ["夏至", "春分", "秋分", "冬至"], 0),
+    eq("トランプ1組（ジョーカーなし）は何枚？", "4", ["52枚", "48枚", "54枚", "50枚"], 0),
+    eq("パンダの主な食べ物は？", "4", ["竹", "りんご", "魚", "にんじん"], 0),
+    eq("虹の色は日本では何色と言われることが多い？", "4", ["7色", "5色", "6色", "8色"], 0),
   ]],
   ["○×クイズ 5問", [
-    eq("成人の日は1月の第2月曜日である", "ox", [], 0),
-    eq("中学の制服はブレザーだった", "ox", [], 0),
-    eq("3年間でクラス替えは2回あった", "ox", [], 0),
-    eq("文化祭の合唱コンクールで3年1組が優勝した", "ox", [], 1),
-    eq("校庭に桜の木があった", "ox", [], 0),
+    eq("富士山は静岡県と山梨県にまたがっている", "ox", [], 0),
+    eq("タコの足は10本である", "ox", [], 1),
+    eq("ペンギンは鳥のなかまである", "ox", [], 0),
+    eq("東京タワーは東京スカイツリーより高い", "ox", [], 1),
+    eq("1年は52週と少しある", "ox", [], 0),
   ]],
   ["早押しクイズ 3問", [
-    eq("早押し！担任の先生の口ぐせは？", "4", ["いいですか", "はい注目", "なるほどね", "以上"], 0, true),
-    eq("早押し！部活の数が一番多かったのは？", "3", ["運動部", "文化部", "同じくらい"], 0, true),
-    eq("早押し！中学の最寄り駅は？", "2", ["A駅", "B駅"], 0, true),
+    eq("早押し！日本の都道府県の数は？", "4", ["47", "46", "48", "45"], 0, true),
+    eq("早押し！1時間は何分？", "3", ["60分", "100分", "30分"], 0, true),
+    eq("早押し！太陽がのぼる方角は？", "2", ["東", "西"], 0, true),
   ]],
   ["白紙から", [eq("", "4", [], -1)]],
 ];
@@ -648,7 +652,15 @@ function renderReset() {
   bindHold(document.getElementById("ra"), () => cmd("resetAll"), 2500);
 }
 
-(async () => { try { await loadReg(); } catch {} if (FIXED) connect(); else renderMenu(); })();
+(async () => {
+  try { await loadReg(); } catch {}
+  if (!FIXED) return renderMenu();
+  const g = findGroup(FIXED);
+  if (g) { room = g.id; if (FIXED !== g.slug) history.replaceState(null, "", "/host.html?r=" + g.slug); }
+  else if (REG.groups.length) { root.innerHTML = `<div class="login card">「${esc(FIXED)}」という枠は見つかりませんでした。<br><a href="/host.html">枠の一覧へ</a></div>`; return; }
+  document.title = roomName(room) + " - 主催";
+  connect();
+})();
 </script>
 </body>
 </html>

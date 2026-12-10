@@ -1,4 +1,4 @@
-// 成人式クイズ: Worker + Durable Object (1部屋)
+// クイズアプリ: Worker + Durable Object（枠ごとに1部屋）
 import { DurableObject } from "cloudflare:workers";
 import { parseQuestions, cleanQuestions } from "./questions.js";
 

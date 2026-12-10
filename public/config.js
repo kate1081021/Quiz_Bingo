@@ -1,7 +1,7 @@
 // 参加者スマホの文言と見た目の初期値。開発モードで上書きできる。
-// {name} {n} {rank} {score} は自動で置きかわる
+// {group} {name} {n} {rank} {score} は自動で置きかわる
 window.DEFAULT_TEXTS = {
-  title: ["タイトル", "成人式クイズ"],
+  title: ["タイトル", "{group}クイズ"],
   joinLead: ["参加画面の説明", "名前を入れて参加してね"],
   namePlaceholder: ["名前の入力欄", "名前"],
   joinButton: ["参加ボタン", "参加する"],
