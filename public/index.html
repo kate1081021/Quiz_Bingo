@@ -226,9 +226,19 @@ function startTimer() {
 // 開発モードのプレビュー用: ?preview=1 のときはサーバーにつながず、主催画面から届く設定と見本の画面を出す
 const PREVIEW = new URLSearchParams(location.search).get("preview");
 const SAMPLE_Q = { type: "choice", text: "成人式の会場で、いちばん最初に鳴る音は？", choices: ["チャイム", "拍手", "ファンファーレ", "スマホの通知"] };
-function sampleState(screen) {
+function sampleState(screen, q) {
   const me = { name: "ケイト", answer: null, rank: 3, score: 2400, number: null };
-  const base = { qn: 3, mode: "full", q: SAMPLE_Q, now: Date.now() };
+  const base = { qn: q?.n || 3, mode: "full", q: q || SAMPLE_Q, now: Date.now() };
+  // 主催画面で作っている問題を見せるとき
+  if (q) {
+    const c = q.answer >= 0 ? q.answer : 0;
+    switch (screen) {
+      case "question": return { s: { ...base, phase: "question" }, me };
+      case "answering": return { s: { ...base, phase: "answering" }, me };
+      case "correct": return { s: { ...base, phase: "reveal", correct: c }, me: { ...me, answer: c } };
+      case "wrong": return { s: { ...base, phase: "reveal", correct: c }, me: { ...me, answer: c === 0 ? 1 : 0 } };
+    }
+  }
   const top = [["たろう", 3800], ["はなこ", 3100], ["ケイト", 2400], ["けんた", 1900], ["みさき", 1000]].map(([name, score], i) => ({ rank: i + 1, name, score }));
   switch (screen) {
     case "join": return { view: "join" };
@@ -244,9 +254,9 @@ function sampleState(screen) {
   }
   return { s: { ...base, phase: "lobby" }, me };
 }
-function showPreview(config, screen) {
+function showPreview(config, screen, q) {
   cfg = makeConfig(config); T = cfg.texts; applyStyle();
-  const st = sampleState(screen);
+  const st = sampleState(screen, q);
   clearInterval(timerIv);
   if (st.view) { view = { screen: st.view }; render(); return; }
   S = st.s; ME = st.me; sentAnswer = null; clockOffset = 0; view = { screen: "game" }; render();
@@ -254,7 +264,7 @@ function showPreview(config, screen) {
 }
 if (PREVIEW) {
   send = () => {};
-  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "preview") showPreview(e.data.config, e.data.screen); });
+  window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "preview") showPreview(e.data.config, e.data.screen, e.data.q); });
   showPreview({}, new URLSearchParams(location.search).get("screen") || "answering");
   if (parent !== window) parent.postMessage({ type: "previewReady" }, location.origin);
 } else {

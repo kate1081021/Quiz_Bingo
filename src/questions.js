@@ -116,3 +116,18 @@ export function parseQuestions(text) {
   }
   return { questions, errors };
 }
+
+// 主催画面・枠から届いた問題を安全な形にそろえる
+export function cleanQuestions(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((q) => q && Array.isArray(q.choices) && q.choices.length >= 2 && q.choices.length <= 4 && q.answer >= 0 && q.answer < q.choices.length)
+    .slice(0, 500)
+    .map((q) => ({
+      text: String(q.text ?? "").slice(0, 300),
+      type: q.type === "ox" ? "ox" : String(q.choices.length),
+      choices: q.type === "ox" ? ["○", "×"] : q.choices.map((c) => String(c ?? "").slice(0, 80)),
+      answer: q.answer | 0,
+      points: Math.round(+q.points) > 0 ? Math.min(100000, Math.round(+q.points)) : 1000,
+      speed: !!q.speed,
+    }));
+}
