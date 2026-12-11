@@ -67,7 +67,7 @@
   .themes { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
   .theme { font:inherit; font-weight:700; border:1px solid var(--line); border-radius:12px; padding:10px; cursor:pointer; display:flex; flex-direction:column; gap:8px; align-items:flex-start; text-align:left; }
   .theme .sws { display:flex; gap:3px; } .theme .sws i { width:16px; height:16px; border-radius:50%; display:block; }
-  @media (max-width:760px) { .devwrap { grid-template-columns:1fr; } .pvcol { position:static; order:-1; display:flex; flex-direction:column; align-items:center; } .devgrid { grid-template-columns:1fr; } }
+  @media (max-width:760px) { .devwrap { grid-template-columns:1fr; } .pvcol { position:static; display:flex; flex-direction:column; align-items:center; } .devgrid { grid-template-columns:1fr; } }
   .devgrid input[type=text] { width:100%; }
   .numgrid { display:flex; flex-wrap:wrap; gap:8px; }
   .numgrid span { background:#f2f3f5; border-radius:8px; padding:6px 10px; }
@@ -84,9 +84,38 @@
   button.oxb.on { background:#2aa876; border-color:#2aa876; color:#fff; }
   header .back { color:var(--sub); text-decoration:none; font-size:14px; }
   header b.gname { font-size:20px; }
-  a.b.openbtn { display:inline-block; padding:10px 16px; border-radius:10px; border:1px solid; margin-right:6px; text-decoration:none; color:#fff; background:var(--accent); border-color:var(--accent); font-weight:700; white-space:nowrap; }
+  a.b.openbtn { display:inline-block; padding:10px 16px; border-radius:10px; border:1px solid; text-decoration:none; color:#fff; background:var(--accent); border-color:var(--accent); font-weight:700; white-space:nowrap; }
   select.mvg { padding:5px 8px; font-size:13px; color:var(--sub); }
   code { background:#f2f3f5; padding:1px 5px; border-radius:4px; }
+  /* ---- スマホ: 画面幅いっぱいに伸び縮みさせる ---- */
+  .grid > *, .devwrap > *, .row > * { min-width:0; }
+  select, input[type=text], input[type=url], textarea { max-width:100%; }
+  .menu-row { display:flex; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+  .menu-row .info { flex:1; min-width:0; }
+  .menu-row code { overflow-wrap:anywhere; }
+  .menu-row .acts { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+  @media (max-width:760px) {
+    body { font-size:14px; }
+    main { padding:10px; }
+    .card { padding:12px; border-radius:12px; }
+    header { gap:8px; padding:8px 12px; flex-wrap:nowrap; }
+    header b.gname { font-size:17px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+    header .stat { white-space:nowrap; }
+    header .conn-label { display:none; }
+    nav { padding:0; gap:0; }
+    nav button { flex:1 1 auto; padding:11px 4px; font-size:13px; }
+    button.primary { font-size:18px; padding:16px; }
+    .menu-row { flex-direction:column; align-items:stretch; }
+    .menu-row .acts { justify-content:stretch; }
+    .menu-row .acts > * { flex:1; text-align:center; white-space:nowrap; }
+    .menu-row .acts .openbtn { flex-basis:100%; }
+    .phone { width:240px; height:446px; border-width:10px; border-radius:30px; }
+    .phone iframe { transform:scale(.5867); }
+    .actbar { position:fixed; left:0; right:0; bottom:0; z-index:6; margin:0 !important; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--line); }
+    .actbar .primary { flex:1; }
+    body:has(.actbar) main { padding-bottom:90px; }
+    .opt .bar { display:none; }
+  }
 </style>
 </head>
 <body>
@@ -202,7 +231,7 @@ function render() {
   root.innerHTML = `
   <header><a href="/host.html" class="back" title="枠の一覧">‹ 一覧</a><b class="gname">${esc(roomName(room))}</b><span class="phase">${PH[s.phase] || s.phase}</span>
     <span class="stat">参加 <strong id="h-total">${total}</strong>人</span>
-    <span class="stat" style="margin-left:auto"><span class="dot ${online ? "" : "off"}"></span>${online ? "接続OK" : "再接続中…"}</span></header>
+    <span class="stat" style="margin-left:auto"><span class="dot ${online ? "" : "off"}"></span><span class="conn-label">${online ? "接続OK" : "再接続中…"}</span></span></header>
   <nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</nav>
   <main id="main"></main>`;
   root.querySelectorAll("nav button").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; localStorage.setItem("hostTab", tab); render(); }));
@@ -221,10 +250,10 @@ function renderMenu() {
   <header><b>主催画面</b></header>
   <main>
   <div class="card hint">枠ごとに主催画面と参加URLが分かれています。進行するときは、その枠の「主催画面を開く」から入ってください（ブックマークしておくと安心です）。<br>参加者にはその枠の参加URLを配ります。</div>
-  <div class="card"><table>${REG.groups.map((g) => `<tr><td><b style="font-size:17px">${esc(g.name)}</b> <span class="muted">${g.questions.length}問</span>
-      <div class="row" style="margin-top:4px;gap:6px"><span class="muted" style="font-size:13px">参加URL</span><code>${esc(joinUrl(g.id))}</code><button class="b mini" data-copy="${esc(joinUrl(g.id))}">コピー</button></div></td>
-    <td style="text-align:right;white-space:nowrap"><a class="b openbtn" href="${esc(hostUrl(g.id))}">主催画面を開く</a>
-      <button class="b mini" data-ren="${g.id}">名前を変える</button> <button class="b mini danger hold" data-del="${g.id}">長押しで消す</button></td></tr>`).join("") || '<tr><td class="muted">まだ枠がありません</td></tr>'}</table>
+  <div class="card">${REG.groups.map((g) => `<div class="menu-row"><div class="info"><b style="font-size:17px">${esc(g.name)}</b> <span class="muted">${g.questions.length}問</span>
+      <div class="row" style="margin-top:4px;gap:6px"><span class="muted" style="font-size:13px">参加URL</span><code>${esc(joinUrl(g.id))}</code><button class="b mini" data-copy="${esc(joinUrl(g.id))}">コピー</button></div></div>
+    <div class="acts"><a class="b openbtn" href="${esc(hostUrl(g.id))}">主催画面を開く</a>
+      <button class="b mini" data-ren="${g.id}">名前を変える</button><button class="b mini danger hold" data-del="${g.id}">長押しで消す</button></div></div>`).join("") || '<div class="muted">まだ枠がありません</div>'}
     <div class="row" style="margin-top:12px"><input type="text" id="gname" placeholder="新しい枠の名前（例：ゲームネタ）" maxlength="40" style="flex:1;min-width:0"><button class="b" id="gmake">＋ 枠を作る</button></div></div>
   </main>`;
   const $ = (id) => document.getElementById(id);
@@ -232,9 +261,9 @@ function renderMenu() {
   $("gmake").onclick = make; $("gname").onkeydown = (e) => e.key === "Enter" && make();
   root.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("コピーしました"); } catch { toast(b.dataset.copy); } }));
   root.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = () => {
-    const td = b.closest("tr").querySelector("td"), g = groupOf(b.dataset.ren);
+    const td = b.closest(".menu-row").querySelector(".info"), g = groupOf(b.dataset.ren);
     td.innerHTML = `<div class="row"><label class="row" style="gap:4px">名前 <input type="text" id="rn" value="${esc(g.name)}" maxlength="40"></label>
-      <label class="row" style="gap:4px">URL <span class="muted">${esc(location.origin)}/</span><input type="text" id="rs" value="${esc(g.slug)}" maxlength="30" style="width:130px"></label><button class="b">保存</button></div>
+      <label class="row" style="gap:4px">URL <span class="muted" style="overflow-wrap:anywhere">${esc(location.origin)}/</span><input type="text" id="rs" value="${esc(g.slug)}" maxlength="30" style="width:130px"></label><button class="b">保存</button></div>
       <div class="hint">URLは英数字と - _ が使えます。変えると前のURLは使えなくなります。</div>`;
     td.querySelector("#rn").focus();
     td.querySelector("button").onclick = async () => { await api("/api/groups/rename", { id: g.id, name: td.querySelector("#rn").value, slug: td.querySelector("#rs").value }); await loadReg(); renderMenu(); toast("保存しました"); };
@@ -464,7 +493,7 @@ function renderLook() {
   <div class="pvcol">
     <div class="phone"><iframe id="pv" src="/?preview=1&screen=${devScreen}" title="参加者画面の見本"></iframe></div>
     <div class="pvtabs">${PREVIEW_SCREENS.map(([k, l]) => `<button class="${k === devScreen ? "on" : ""}" data-scr="${k}">${l}</button>`).join("")}</div>
-    <div class="row" style="justify-content:center;margin-top:10px">
+    <div class="row actbar" style="justify-content:center;margin-top:10px">
       <button class="b" id="undo">もとに戻す</button>
       <button class="b primary" id="save" style="width:auto;padding:12px 30px;font-size:16px">保存して反映</button></div>
     <div class="hint" id="dirty" style="text-align:center;margin-top:6px;visibility:${devDirty() ? "visible" : "hidden"}">まだ保存していません（参加者のスマホはそのまま）</div>
@@ -550,7 +579,7 @@ function renderQuiz() {
   <div class="pvcol">
     <div class="phone"><iframe id="pv" src="/?preview=1&screen=${qScreen}" title="参加者画面の見本"></iframe></div>
     <div class="pvtabs">${QSCREENS.map(([k, l]) => `<button class="${k === qScreen ? "on" : ""}" data-qscr="${k}">${l}</button>`).join("")}</div>
-    <div class="row" style="justify-content:center;margin-top:10px">
+    <div class="row actbar" style="justify-content:center;margin-top:10px">
       <button class="b" id="qundo">もとに戻す</button>
       <button class="b primary ${holdSave ? "hold" : ""}" id="qsave" style="width:auto;padding:12px 24px;font-size:16px">${holdSave ? "長押しで保存" : "保存"}</button></div>
     <div class="hint" id="qdirty" style="text-align:center;margin-top:6px;visibility:${qDirty() ? "visible" : "hidden"}">まだ保存していません${holdSave ? "<br>いまの枠を保存すると、このイベントの回答と点数はリセットされます" : ""}</div>
