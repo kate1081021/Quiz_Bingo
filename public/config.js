@@ -23,6 +23,8 @@ window.DEFAULT_TEXTS = {
   yourRank: ["順位：あなた", "あなたは {rank}位"],
   finalTitle: ["最終結果：見出し", "最終結果"],
   endTitle: ["おつかれさま画面：見出し", "おつかれさま！"],
+  endThanks: ["おつかれさま画面：答えていない人", "参加ありがとう！"],
+  lateNext: ["途中参加：答え合わせ", "次の問題から参加できます"],
   points: ["点数", "{score}点"],
   numberTitle: ["数字：見出し", "来て欲しい数字は？"],
   numberButton: ["数字：送信ボタン", "この数字で送る"],
