@@ -22,7 +22,8 @@ export default {
 // 全角/半角・前後の空白・大文字小文字の違いは同じとみなす
 export const normKey = (v) => String(v ?? "").normalize("NFKC").trim().toLowerCase();
 
-const DEFAULT_LIMIT = 20; // 早押しで制限時間なしのときの基準秒数
+const DEFAULT_LIMIT = 20; // 制限時間なしのときの点数計算の基準秒数
+const RANK_PHASES = ["ranking", "final", "end"]; // 順位を配る画面
 const HISTORY_MAX = 30;
 // スマホは25秒ごとに"ping"を送る(サーバーは起きずに"pong"を自動返信)。
 // これより長く音沙汰がない接続は切れたものとみなして閉じる。
@@ -36,7 +37,7 @@ function rid() {
 
 function initialState() {
   return {
-    phase: "lobby", // lobby | question | answering | closed | reveal | ranking | number
+    phase: "lobby", // lobby | question | answering | closed | reveal | ranking | final | end | number
     qi: -1,
     mode: "full", // full: 問題文+選択肢 / buttons: ボタンのみ
     timer: 0, // 次に回答を開くときの制限時間(秒) 0=なし
@@ -227,13 +228,15 @@ export class Room extends DurableObject {
       const q = this.questions[qi];
       if (!q) continue;
       const limit = (this.state.limits[qi] || DEFAULT_LIMIT) * 1000;
-      for (const [pid, a] of this.ans(qi)) {
-        const r = res.get(pid);
-        if (!r) continue;
-        r.time += a.t;
-        if (a.c !== q.answer) continue;
+      const answers = this.ans(qi);
+      for (const [pid, r] of res) {
+        const a = answers.get(pid);
+        // 答えなかった問題は制限時間いっぱいかかった扱い（答えない方が同点で得をしないように）
+        r.time += a ? Math.min(a.t, limit) : limit;
+        if (!a || a.c !== q.answer) continue;
         r.correct++;
-        r.score += q.speed ? Math.round(q.points * (1 - 0.5 * Math.min(a.t, limit) / limit)) : q.points;
+        // 全問共通: 正解した人だけ、押すのが速いほど高得点（すぐ=配点、制限時間ギリギリ=配点の半分）
+        r.score += Math.round(q.points * (1 - 0.5 * Math.min(a.t, limit) / limit));
       }
     }
     const order = [...res.entries()].sort((x, y) => y[1].score - x[1].score || y[1].correct - x[1].correct || x[1].time - y[1].time);
@@ -266,7 +269,7 @@ export class Room extends DurableObject {
       const a = this.ans(s.qi).get(pid);
       me.answer = a ? a.c : null;
     }
-    if (s.phase === "ranking" && scores) {
+    if (RANK_PHASES.includes(s.phase) && scores) {
       const r = scores.res.get(pid);
       if (r) Object.assign(me, { rank: r.rank, score: r.score });
     }
@@ -280,9 +283,9 @@ export class Room extends DurableObject {
   sendPlayerState(ws, pid) {
     const pub = this.publicState();
     let scores = null;
-    if (this.state.phase === "ranking") {
+    if (RANK_PHASES.includes(this.state.phase)) {
       scores = this.computeScores();
-      pub.top = this.rankingTop(scores);
+      if (this.state.phase !== "end") pub.top = this.rankingTop(scores);
     }
     this.send(ws, { type: "state", s: pub, me: this.playerMe(pid, pub, scores) });
   }
@@ -290,9 +293,9 @@ export class Room extends DurableObject {
   broadcastPlayers() {
     const pub = this.publicState();
     let scores = null;
-    if (this.state.phase === "ranking") {
+    if (RANK_PHASES.includes(this.state.phase)) {
       scores = this.computeScores();
-      pub.top = this.rankingTop(scores);
+      if (this.state.phase !== "end") pub.top = this.rankingTop(scores);
     }
     for (const ws of this.ctx.getWebSockets("player")) {
       const att = ws.deserializeAttachment() || {};
@@ -415,6 +418,13 @@ export class Room extends DurableObject {
           s.phase = "ranking";
           s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
         });
+      case "final":
+        return go(() => {
+          s.phase = "final";
+          s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
+        });
+      case "end":
+        return go(() => (s.phase = "end"));
       case "lobby":
         return go(() => (s.phase = "lobby"));
       case "number":
