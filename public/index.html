@@ -67,12 +67,14 @@ function loadPid() { pid = localStorage.getItem(pidKey()) || (room === "main" ? 
 let view = { screen: "loading" };
 let resolved = false;
 let S = null, ME = null, clockOffset = 0;
+let justJoined = false; // この画面で名前を入れて参加したばかり（「参加OK」を見せる）
 let pendingName = "", numDraft = "", sentAnswer = null, resentOn = null;
 let ws, retry = 0, timerIv = null;
 
 const $app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const t = (k, v) => esc(fill(T[k], { group: GROUP, ...v }));
+// 名前が「○○さん」のときに「○○さんさん」にならないように
+const t = (k, v) => esc(fill(v && /さん$/.test(v.name || "") ? String(T[k]).replace(/\{name\}さん/g, "{name}") : T[k], { group: GROUP, ...v }));
 
 function applyStyle() {
   applyLook(cfg.style);
@@ -133,11 +135,12 @@ function onMsg(m) {
   if (m.type === "config") { cfg = makeConfig(m.config); T = cfg.texts; applyStyle(); render(); }
   else if (m.type === "needName") { pid = ""; localStorage.removeItem(pidKey()); if (view.screen !== "join" && view.screen !== "taken") { view = { screen: "join" }; render(); } }
   else if (m.type === "nameTaken") { view = { screen: "taken", name: m.name }; render(); }
-  else if (m.type === "joined") { pid = m.pid; localStorage.setItem(pidKey(), pid); }
+  else if (m.type === "joined") { pid = m.pid; localStorage.setItem(pidKey(), pid); justJoined = true; }
   else if (m.type === "state") {
     clockOffset = m.s.now - Date.now();
     if (!S || S.phase !== m.s.phase || S.qn !== m.s.qn) sentAnswer = null;
     S = m.s; ME = m.me; view = { screen: "game" };
+    if (S.phase !== "lobby") justJoined = false;
     // 電波が切れている間に押した回答は、つながり直したら送り直す（1つの接続につき1回まで）
     if (S.phase === "answering" && sentAnswer !== null && (ME.answer === null || ME.answer === undefined) && resentOn !== ws) {
       resentOn = ws; send({ type: "answer", qi: S.qn - 1, choice: sentAnswer });
@@ -197,7 +200,9 @@ function renderGame() {
   const qLabel = t("questionLabel", { n: s.qn, total: s.total });
   switch (s.phase) {
     case "lobby":
-      $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.6em">${t("joined", { name: me.name })}</div><div class="sub">${t(s.qn > 0 ? "waitingNext" : "waiting")}</div></div>`;
+      // クイズの途中で待機に戻したときは、もう参加している人に「参加OK」は出さない
+      if (s.qn > 0 && !justJoined) { $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.5em">${t(s.qn < s.total ? "waitingNext" : "waitingEnd")}</div></div>`; return; }
+      $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.6em">${t("joined", { name: me.name })}</div><div class="sub">${t(s.qn === 0 ? "waiting" : s.qn < s.total ? "waitingNext" : "waitingEnd")}</div></div>`;
       return;
     case "question":
       $app.innerHTML = `<div class="center"><div class="sub" style="font-weight:700">${qLabel}</div>` +
