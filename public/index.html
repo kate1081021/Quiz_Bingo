@@ -183,6 +183,11 @@ function draw() {
   renderGame();
 }
 
+// 問題の途中で参加した人: その問題の答えは関係ないので、待機画面と同じあいさつだけ出す
+function lateScreen() {
+  $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.6em">${t("joined", { name: ME.name })}</div>${S.qn < S.total ? `<div class="sub">${t("lateNext")}</div>` : ""}</div>`;
+}
+
 function choiceHtml(i, label, cls = "") {
   return `<button class="choice k${i} ${cls}" data-i="${i}">${esc(label)}</button>`;
 }
@@ -220,16 +225,14 @@ function renderGame() {
     }
     case "closed": {
       const a = me.answer;
+      if (me.late) return lateScreen();
       $app.innerHTML = `<div class="center"><div class="big">${t("closed")}</div>` +
         (a === null || a === undefined ? (me.late ? "" : `<div class="sub">${t("noAnswer")}</div>`) : `<div class="sub">${t("yourAnswer")}</div>${pill(q, a)}`) + `</div>`;
       return;
     }
     case "reveal": {
       const a = me.answer, ok = a === s.correct;
-      if (me.late) {
-        $app.innerHTML = `<div class="center"><div class="sub">${t("correctIs")}</div>${pill(q, s.correct)}${s.qn < s.total ? `<div class="sub" style="font-size:.9em">${t("lateNext")}</div>` : ""}</div>`;
-        return;
-      }
+      if (me.late) return lateScreen();
       $app.innerHTML = `<div class="center">
         <div class="huge" style="color:var(--${ok ? "good" : "bad"});font-size:3.4em">${ok ? t("correct") : t("wrong")}</div>
         <div class="sub">${t("correctIs")}</div>${pill(q, s.correct)}
