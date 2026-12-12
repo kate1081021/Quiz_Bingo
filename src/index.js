@@ -285,7 +285,8 @@ export class Room extends DurableObject {
   }
 
   rankingTop(scores) {
-    return scores.order.slice(0, this.state.rankingTop).map(([pid, r]) => ({ name: this.players.get(pid)?.name, score: r.score, rank: r.rank }));
+    // 0点の人は順位表に並べない（並んでも意味がないので）
+    return scores.order.filter(([, r]) => r.score > 0).slice(0, this.state.rankingTop).map(([pid, r]) => ({ name: this.players.get(pid)?.name, score: r.score, rank: r.rank }));
   }
 
   sendPlayerState(ws, pid) {
