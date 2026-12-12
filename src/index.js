@@ -174,7 +174,7 @@ export class Room extends DurableObject {
     if (msg.type === "join") {
       const name = String(msg.name || "").trim().slice(0, 20);
       if (!name) return this.send(ws, { type: "error", code: "emptyName" });
-      const existing = [...this.players.values()].find((p) => p.name === name);
+      const existing = [...this.players.values()].find((p) => normKey(p.name) === normKey(name));
       let p;
       if (existing) {
         if (!msg.confirm) return this.send(ws, { type: "nameTaken", name });
@@ -240,7 +240,11 @@ export class Room extends DurableObject {
       }
     }
     const order = [...res.entries()].sort((x, y) => y[1].score - x[1].score || y[1].correct - x[1].correct || x[1].time - y[1].time);
-    order.forEach(([, r], i) => (r.rank = i + 1));
+    // 点数・正解数・合計時間が全部同じ人は同じ順位
+    order.forEach(([, r], i) => {
+      const prev = i && order[i - 1][1];
+      r.rank = prev && prev.score === r.score && prev.correct === r.correct && prev.time === r.time ? prev.rank : i + 1;
+    });
     return { res, order };
   }
 
@@ -380,6 +384,9 @@ export class Room extends DurableObject {
     const err = (m) => this.send(ws, { type: "error", message: m });
     if (msg.type !== "cmd") return;
     const a = msg.action;
+    // 進行ボタンは押したときの画面(at)を一緒に送る。二度押しや、画面が古いまま押したときは無視する
+    if (msg.at && (msg.at.phase !== s.phase || msg.at.qi !== s.qi)) return this.sendHost(ws);
+    const busy = () => s.phase === "answering" && (err("回答を受付中です。先に締め切ってください"), true);
 
     // 状態遷移系
     const go = async (fn) => {
@@ -392,12 +399,21 @@ export class Room extends DurableObject {
       case "showQuestion": {
         const qi = msg.qi ?? s.qi + 1;
         if (!this.questions[qi]) return err("その問題はありません");
+        if (busy()) return;
         return go(() => Object.assign(s, { phase: "question", qi, openedAt: 0, deadline: 0 }));
       }
       case "open": {
         if (!this.questions[s.qi]) return err("問題が選ばれていません");
+        if (s.phase !== "question") return this.sendHost(ws);
+        // 同じ問題をもう一度出し直したときは、前の回答を消してやり直し
+        const old = this.ans(s.qi);
+        if (old.size) {
+          await this.ctx.storage.delete([...old.keys()].map((pid) => `a:${s.qi}:${pid}`));
+          old.clear();
+        }
         return go(() => {
           const now = Date.now();
+          delete s.revealed[s.qi];
           s.phase = "answering";
           s.openedAt = now;
           s.deadline = s.timer > 0 ? now + s.timer * 1000 : 0;
@@ -408,17 +424,19 @@ export class Room extends DurableObject {
         if (s.phase !== "answering") return;
         return go(() => (s.phase = "closed"));
       case "reveal":
-        if (!this.questions[s.qi]) return;
+        if (!this.questions[s.qi] || !["closed", "reveal"].includes(s.phase)) return this.sendHost(ws);
         return go(() => {
           s.phase = "reveal";
           s.revealed[s.qi] = true;
         });
       case "ranking":
+        if (busy()) return;
         return go(() => {
           s.phase = "ranking";
           s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
         });
       case "final":
+        if (busy()) return;
         return go(() => {
           s.phase = "final";
           s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
@@ -428,6 +446,7 @@ export class Room extends DurableObject {
       case "lobby":
         return go(() => (s.phase = "lobby"));
       case "number":
+        if (busy()) return;
         return go(() => (s.phase = "number"));
       case "mode":
         s.mode = msg.mode === "buttons" ? "buttons" : "full";
@@ -436,16 +455,19 @@ export class Room extends DurableObject {
         s.timer = Math.max(0, Math.min(600, msg.sec | 0));
         return this.commit();
       case "undo": {
-        const prev = this.history.pop();
+        let prev = this.history.pop();
         if (!prev) return err("これ以上戻れません");
-        this.state = prev;
+        // 時間切れで締め切った回答受付には戻れない（すぐまた締め切られる）ので、もう1つ前（問題を表示中）へ
+        if (prev.phase === "answering" && prev.deadline && prev.deadline <= Date.now() && this.history.length) prev = this.history.pop();
+        // スマホの表示・制限時間の設定は戻さない
+        this.state = { ...prev, mode: s.mode, timer: s.timer };
         return this.commit();
       }
       case "rename": {
         const p = this.players.get(msg.id);
         const name = String(msg.name || "").trim().slice(0, 20);
         if (!p || !name) return err("名前が空です");
-        if ([...this.players.values()].some((x) => x.name === name && x.id !== p.id)) return err("同じ名前の人がいます");
+        if ([...this.players.values()].some((x) => normKey(x.name) === normKey(name) && x.id !== p.id)) return err("同じ名前の人がいます");
         p.name = name;
         await this.ctx.storage.put("p:" + p.id, p);
         this.broadcastPlayers();

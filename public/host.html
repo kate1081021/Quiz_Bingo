@@ -186,8 +186,8 @@ function showLogin(msg = "") {
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const w = (ws = new WebSocket(`${proto}://${location.host}/ws?role=host&room=${encodeURIComponent(room)}&key=${encodeURIComponent(key)}`));
-  w.onopen = () => { retry = 0; online = true; w.send(JSON.stringify({ type: "hello" })); };
-  w.onmessage = (e) => { if (ws === w) onMsg(JSON.parse(e.data)); };
+  w.onopen = () => { retry = 0; online = true; pongAt = Date.now(); w.send(JSON.stringify({ type: "hello" })); };
+  w.onmessage = (e) => { if (ws !== w) return; if (e.data === "pong") { pongAt = Date.now(); return; } onMsg(JSON.parse(e.data)); };
   w.onclose = () => { if (ws !== w) return; online = false; render(); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); };
 }
 function cmd(action, extra = {}) {
@@ -198,6 +198,21 @@ function cmd(action, extra = {}) {
 const joined = () => V.players.filter((p) => p.online);
 // 人数を最新に保つため定期的に取り直す
 setInterval(() => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hello" })); }, 20000);
+// 生存確認: スマホで主催していてスリープから戻ったときなど、切れた接続に気づかずボタンが効かないのを防ぐ
+let pongAt = Date.now();
+function reconnectHost() { const old = ws; ws = null; try { old && old.close(); } catch {} online = false; render(); retry = 0; connect(); }
+setInterval(() => {
+  if (!ws || ws.readyState !== 1 || document.hidden) return;
+  if (Date.now() - pongAt > 30000) return reconnectHost();
+  ws.send("ping");
+}, 10000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !ws) return;
+  if (ws.readyState > 1) return reconnectHost();
+  if (ws.readyState !== 1) return;
+  const sent = Date.now(); ws.send("ping");
+  setTimeout(() => { if (pongAt < sent && ws && ws.readyState === 1) reconnectHost(); }, 3000);
+});
 function onMsg(m) {
   if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); autoSync(); render(); }
   else if (m.type === "toast") toast(m.message);
@@ -274,17 +289,19 @@ function renderMenu() {
 // ---- 進行 ----
 function primaryAction() {
   const s = V.state, n = V.questions.length, next = s.qi + 1;
-  const nextQ = next < n ? [`第${next + 1}問を出す`, () => cmd("showQuestion", { qi: next })] : null;
+  // at = 押したときの画面。二度押し・古い画面のまま押したときにサーバーが無視できるように
+  const at = { phase: s.phase, qi: s.qi };
+  const nextQ = next < n ? [`第${next + 1}問を出す`, () => cmd("showQuestion", { qi: next, at })] : null;
   switch (s.phase) {
-    case "lobby": return nextQ || (n ? ["最終結果を出す", () => cmd("final", { top: topN })] : ["この枠にはまだ問題がありません（開発モードで作れます）", null]);
-    case "question": return ["選択肢を出す（回答スタート）", () => cmd("open")];
-    case "answering": return ["締め切る", () => cmd("close")];
-    case "closed": return ["答え合わせ", () => cmd("reveal")];
-    case "reveal": return nextQ || ["最終結果を出す", () => cmd("final", { top: topN })];
-    case "ranking": return nextQ || ["最終結果を出す", () => cmd("final", { top: topN })];
-    case "final": return ["終わりにする（おつかれさま画面へ）", () => cmd("end")];
+    case "lobby": return nextQ || (n ? ["最終結果を出す", () => cmd("final", { top: topN, at })] : ["この枠にはまだ問題がありません（開発モードで作れます）", null]);
+    case "question": return ["選択肢を出す（回答スタート）", () => cmd("open", { at })];
+    case "answering": return ["締め切る", () => cmd("close", { at })];
+    case "closed": return ["答え合わせ", () => cmd("reveal", { at })];
+    case "reveal": return nextQ || ["最終結果を出す", () => cmd("final", { top: topN, at })];
+    case "ranking": return nextQ || ["最終結果を出す", () => cmd("final", { top: topN, at })];
+    case "final": return ["終わりにする（おつかれさま画面へ）", () => cmd("end", { at })];
     case "end": return ["クイズは終わりました", null];
-    case "number": return ["数字の受付を終えて待機画面へ", () => cmd("lobby")];
+    case "number": return ["数字の受付を終えて待機画面へ", () => cmd("lobby", { at })];
   }
 }
 
@@ -323,27 +340,30 @@ function renderRun() {
       <div class="card">
         <div class="label">問題を選んで出す</div>
         <div class="row"><select id="pick" style="flex:1;min-width:0">${V.questions.map((qq, i) => `<option value="${i}" ${i === Math.min(s.qi + 1, V.questions.length - 1) ? "selected" : ""}>第${i + 1}問 ${esc(qq.text).slice(0, 24)}</option>`).join("")}</select>
-        <button class="b" id="pickgo" ${V.questions.length ? "" : "disabled"}>出す</button></div>
+        <button class="b" id="pickgo" ${V.questions.length && s.phase !== "answering" ? "" : "disabled"}>出す</button></div>
       </div>
       <div class="card">
         <div class="label">順位発表</div>
-        <div class="row">上位 <input type="number" id="topn" value="${topN}" min="1" max="50" style="width:70px"> 人 <button class="b" id="rank">順位を出す</button></div>
+        <div class="row">上位 <input type="number" id="topn" value="${topN}" min="1" max="50" style="width:70px"> 人 <button class="b" id="rank" ${s.phase === "answering" ? "disabled" : ""}>順位を出す</button></div>
       </div>
       <div class="card">
         <div class="label">来て欲しい数字</div>
-        <button class="b" id="num" ${s.phase === "number" ? "disabled" : ""}>数字の受付を始める</button>
+        <button class="b" id="num" ${s.phase === "number" || s.phase === "answering" ? "disabled" : ""}>数字の受付を始める</button>
       </div>
     </div>
   </div>`;
   const $ = (id) => document.getElementById(id);
-  if (fn) $("primary").onclick = fn;
+  // 押した瞬間の最新の状態で動かす（入力欄にカーソルがあって画面が止まっていても安全に）
+  $("primary").onclick = () => { document.activeElement?.blur?.(); const f = primaryAction()[1]; if (f) f(); };
   $("undo").onclick = () => cmd("undo");
   if ($("lobby")) $("lobby").onclick = () => cmd("lobby");
   $("mode").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mode", { mode: b.dataset.m })));
   $("timer").onchange = (e) => cmd("timer", { sec: +e.target.value });
   $("pickgo").onclick = () => cmd("showQuestion", { qi: +$("pick").value });
-  $("topn").onchange = (e) => (topN = Math.max(1, +e.target.value || 5));
-  $("rank").onclick = () => cmd("ranking", { top: topN });
+  $("topn").oninput = (e) => (topN = Math.max(1, Math.min(50, +e.target.value || 5)));
+  $("topn").onchange = (e) => e.target.blur();
+  $("topn").onkeydown = (e) => e.key === "Enter" && e.target.blur();
+  $("rank").onclick = () => { $("topn").blur(); cmd("ranking", { top: topN }); };
   $("num").onclick = () => cmd("number");
   bindGroupPicker();
   clearInterval(tickIv);
