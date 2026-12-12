@@ -287,8 +287,17 @@ function renderMenu() {
 }
 
 // ---- 進行 ----
+// 次に出す問題: 今の問題がまだ答え合わせしていなければ、もう一度その問題（出しただけで戻したときに飛ばさない）
+function nextIndex() { const s = V.state; return s.qi >= 0 && !s.revealed[s.qi] ? s.qi : s.qi + 1; }
+const QPH = ["question", "answering", "closed", "reveal"];
+function undoLabel() {
+  const u = V.undoTo;
+  if (!u) return "↶ 1つ戻す";
+  const UPH = { question: "表示", answering: "回答受付", closed: "締め切り", reveal: "答え合わせ", lobby: "待機画面", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付" };
+  return `↶ 1つ戻す（${QPH.includes(u.phase) ? `第${u.qi + 1}問の` : ""}${UPH[u.phase] || u.phase}へ）`;
+}
 function primaryAction() {
-  const s = V.state, n = V.questions.length, next = s.qi + 1;
+  const s = V.state, n = V.questions.length, next = nextIndex();
   // at = 押したときの画面。二度押し・古い画面のまま押したときにサーバーが無視できるように
   const at = { phase: s.phase, qi: s.qi };
   const nextQ = next < n ? [`第${next + 1}問を出す`, () => cmd("showQuestion", { qi: next, at })] : null;
@@ -326,9 +335,10 @@ function renderRun() {
       </div>
       <button class="b primary" id="primary" ${fn ? "" : "disabled"}>${esc(label)}</button>
       <div class="row" style="margin-top:12px">
-        <button class="b" id="undo" ${V.canUndo ? "" : "disabled"}>↶ 1つ戻す（取り消し）</button>
+        <button class="b" id="undo" ${V.canUndo ? "" : "disabled"}>${esc(undoLabel())}</button>
         ${s.phase === "answering" ? "" : `<button class="b" id="lobby">待機画面に戻す</button>`}
       </div>
+      ${s.phase === "answering" && V.undoTo?.phase === "question" ? `<div class="hint" style="margin-top:6px">戻してもう一度回答スタートすると、答えた人も答え直しになります</div>` : ""}
     </div>
     <div>
       <div class="card">
@@ -339,7 +349,7 @@ function renderRun() {
       </div>
       <div class="card">
         <div class="label">問題を選んで出す</div>
-        <div class="row"><select id="pick" style="flex:1;min-width:0">${V.questions.map((qq, i) => `<option value="${i}" ${i === Math.min(s.qi + 1, V.questions.length - 1) ? "selected" : ""}>第${i + 1}問 ${esc(qq.text).slice(0, 24)}</option>`).join("")}</select>
+        <div class="row"><select id="pick" style="flex:1;min-width:0">${V.questions.map((qq, i) => `<option value="${i}" ${i === Math.min(nextIndex(), V.questions.length - 1) ? "selected" : ""}>第${i + 1}問 ${esc(qq.text).slice(0, 24)}</option>`).join("")}</select>
         <button class="b" id="pickgo" ${V.questions.length && s.phase !== "answering" ? "" : "disabled"}>出す</button></div>
       </div>
       <div class="card">
@@ -567,7 +577,7 @@ function qProblem(e) {
 function previewQ() {
   const e = qDraft && qDraft[qSel];
   if (!e) return null;
-  return { n: qSel + 1, text: e.text.trim() || "（問題文）", type: e.type === "ox" ? "ox" : "choice", choices: choicesOf(e).map((c, i) => c || `選択肢${i + 1}`), answer: e.answer };
+  return { n: qSel + 1, total: qDraft.length, text: e.text.trim() || "（問題文）", type: e.type === "ox" ? "ox" : "choice", choices: choicesOf(e).map((c, i) => c || `選択肢${i + 1}`), answer: e.answer };
 }
 const gDirty = (g) => !!(gDrafts && gDrafts[g.id] && JSON.stringify(gDrafts[g.id].map(toSave)) !== normQs(g.questions));
 const qDirty = () => REG.groups.some(gDirty);

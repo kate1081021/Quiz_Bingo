@@ -189,10 +189,10 @@ function choiceHtml(i, label, cls = "") {
 
 function renderGame() {
   const s = S, me = ME, q = s.q;
-  const qLabel = t("questionLabel", { n: s.qn });
+  const qLabel = t("questionLabel", { n: s.qn, total: s.total });
   switch (s.phase) {
     case "lobby":
-      $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.6em">${t("joined", { name: me.name })}</div><div class="sub">${t("waiting")}</div></div>`;
+      $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.6em">${t("joined", { name: me.name })}</div><div class="sub">${t(s.qn > 0 ? "waitingNext" : "waiting")}</div></div>`;
       return;
     case "question":
       $app.innerHTML = `<div class="center"><div class="sub" style="font-weight:700">${qLabel}</div>` +
@@ -283,7 +283,7 @@ const PREVIEW = new URLSearchParams(location.search).get("preview");
 const SAMPLE_Q = { type: "choice", text: "日本でいちばん高い山は？", choices: ["富士山", "北岳", "奥穂高岳", "槍ヶ岳"] };
 function sampleState(screen, q) {
   const me = { name: "ケイト", answer: null, rank: 3, score: 2400, number: null };
-  const base = { qn: q?.n || 3, mode: "full", q: q || SAMPLE_Q, now: Date.now() };
+  const base = { qn: q?.n || 3, total: q?.total || 10, mode: "full", q: q || SAMPLE_Q, now: Date.now() };
   // 主催画面で作っている問題を見せるとき
   if (q) {
     const c = q.answer >= 0 ? q.answer : 0;
@@ -297,7 +297,7 @@ function sampleState(screen, q) {
   const top = [["たろう", 3800], ["はなこ", 3100], ["ケイト", 2400], ["けんた", 1900], ["みさき", 1000]].map(([name, score], i) => ({ rank: i + 1, name, score }));
   switch (screen) {
     case "join": return { view: "join" };
-    case "lobby": return { s: { ...base, phase: "lobby" }, me };
+    case "lobby": return { s: { ...base, phase: "lobby", qn: 0 }, me };
     case "question": return { s: { ...base, phase: "question" }, me };
     case "answering": return { s: { ...base, phase: "answering", deadline: Date.now() + 12000, span: 20000 }, me };
     case "ox": return { s: { ...base, phase: "answering", q: { type: "ox", text: "タコの足は10本である", choices: ["○", "×"] } }, me };

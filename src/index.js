@@ -341,7 +341,16 @@ export class Room extends DurableObject {
         return { id: p.id, name: p.name, number: p.number, online: online.has(p.id), score: r.score || 0, correct: r.correct || 0, rank: r.rank, answered: cur.has(p.id) };
       })
       .sort((a, b) => a.rank - b.rank);
-    return { state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0 };
+    return { state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0, undoTo: this.undoTarget() };
+  }
+
+  // 「1つ戻す」で戻る先（主催のボタンに表示する）
+  undoTarget() {
+    const h = this.history;
+    let prev = h[h.length - 1];
+    if (!prev) return null;
+    if (prev.phase === "answering" && prev.deadline && prev.deadline <= Date.now() && h.length > 1) prev = h[h.length - 2];
+    return { phase: prev.phase, qi: prev.qi };
   }
 
   sendHost(ws) {
