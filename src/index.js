@@ -222,7 +222,7 @@ export class Room extends DurableObject {
   // ---------- 採点 ----------
   computeScores() {
     const res = new Map();
-    for (const p of this.players.values()) res.set(p.id, { score: 0, correct: 0, time: 0 });
+    for (const p of this.players.values()) res.set(p.id, { score: 0, correct: 0, time: 0, answered: 0 });
     for (const qiStr of Object.keys(this.state.revealed)) {
       const qi = +qiStr;
       const q = this.questions[qi];
@@ -233,6 +233,7 @@ export class Room extends DurableObject {
         const a = answers.get(pid);
         // 答えなかった問題は制限時間いっぱいかかった扱い（答えない方が同点で得をしないように）
         r.time += a ? Math.min(a.t, limit) : limit;
+        if (a) r.answered++;
         if (!a || a.c !== q.answer) continue;
         r.correct++;
         // 全問共通: 正解した人だけ、押すのが速いほど高得点（すぐ=配点、制限時間ギリギリ=配点の半分）
@@ -272,10 +273,13 @@ export class Room extends DurableObject {
     if (["answering", "closed", "reveal"].includes(s.phase)) {
       const a = this.ans(s.qi).get(pid);
       me.answer = a ? a.c : null;
+      // 回答が始まったあとに参加した人（答えていない）は「ざんねん」「未回答」を出さない
+      if (!a && s.openedAt && p.joinedAt > s.openedAt) me.late = true;
     }
     if (RANK_PHASES.includes(s.phase) && scores) {
       const r = scores.res.get(pid);
-      if (r) Object.assign(me, { rank: r.rank, score: r.score });
+      // 1問も答えていない人（終わってから参加した人など）には順位を出さない
+      if (r && r.answered) Object.assign(me, { rank: r.rank, score: r.score });
     }
     return me;
   }
