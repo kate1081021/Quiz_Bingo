@@ -67,7 +67,7 @@ function loadPid() { pid = localStorage.getItem(pidKey()) || (room === "main" ? 
 let view = { screen: "loading" };
 let resolved = false;
 let S = null, ME = null, clockOffset = 0;
-let pendingName = "", numDraft = "", sentAnswer = null;
+let pendingName = "", numDraft = "", sentAnswer = null, resentOn = null;
 let ws, retry = 0, timerIv = null;
 
 const $app = document.getElementById("app");
@@ -89,6 +89,8 @@ async function connect() {
       if (r.ok) { const g = await r.json(); room = g.id; GROUP = g.name; resolved = true; applyStyle(); }
       else if (r.status === 404) { $app.innerHTML = `<div class="center"><div class="sub">URLがまちがっているようです。<br>配られたURLかQRコードからもう一度開いてください。</div></div>`; return; }
     } catch {}
+    // 電波が悪くて枠を調べられなかったときは、別の部屋につながないよう少し待ってやり直す
+    if (!resolved) { setConn(true, true); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)); return; }
   }
   loadPid();
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -112,10 +114,10 @@ function reconnectNow() {
   setConn(true); retry = 0; connect();
 }
 var send = function (o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
-function setConn(down) {
+function setConn(down, always) {
   const el = document.getElementById("conn");
   el.textContent = T.reconnecting;
-  el.style.display = down && view.screen !== "loading" ? "block" : "none";
+  el.style.display = down && (always || view.screen !== "loading") ? "block" : "none";
 }
 // 画面に戻ってきたら、つながっているか確かめる（スリープ中に切れていることが多い）
 document.addEventListener("visibilitychange", () => {
@@ -129,18 +131,29 @@ document.addEventListener("visibilitychange", () => {
 
 function onMsg(m) {
   if (m.type === "config") { cfg = makeConfig(m.config); T = cfg.texts; applyStyle(); render(); }
-  else if (m.type === "needName") { pid = ""; localStorage.removeItem(pidKey()); view = { screen: "join" }; render(); }
+  else if (m.type === "needName") { pid = ""; localStorage.removeItem(pidKey()); if (view.screen !== "join" && view.screen !== "taken") { view = { screen: "join" }; render(); } }
   else if (m.type === "nameTaken") { view = { screen: "taken", name: m.name }; render(); }
   else if (m.type === "joined") { pid = m.pid; localStorage.setItem(pidKey(), pid); }
   else if (m.type === "state") {
     clockOffset = m.s.now - Date.now();
     if (!S || S.phase !== m.s.phase || S.qn !== m.s.qn) sentAnswer = null;
-    S = m.s; ME = m.me; view = { screen: "game" }; render();
+    S = m.s; ME = m.me; view = { screen: "game" };
+    // 電波が切れている間に押した回答は、つながり直したら送り直す（1つの接続につき1回まで）
+    if (S.phase === "answering" && sentAnswer !== null && (ME.answer === null || ME.answer === undefined) && resentOn !== ws) {
+      resentOn = ws; send({ type: "answer", qi: S.qn - 1, choice: sentAnswer });
+    }
+    render();
   }
   else if (m.type === "error") { const el = document.querySelector(".err"); if (el) el.textContent = m.code === "badNumber" ? "数字を入れてね" : ""; }
 }
 
 function render() {
+  const f = document.activeElement && ["name", "num"].includes(document.activeElement.id) ? document.activeElement.id : "";
+  draw();
+  const el = f && document.getElementById(f);
+  if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch {} }
+}
+function draw() {
   clearInterval(timerIv);
   const v = view.screen;
   if (v === "loading") { $app.innerHTML = ""; return; }
@@ -198,6 +211,7 @@ function renderGame() {
       $app.querySelectorAll(".choice").forEach((b) => (b.onclick = () => {
         if (sentAnswer !== null) return; // 連打は1回扱い
         sentAnswer = +b.dataset.i;
+        resentOn = ws;
         send({ type: "answer", qi: s.qn - 1, choice: sentAnswer });
         renderGame();
       }));
