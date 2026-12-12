@@ -21,6 +21,8 @@ window.DEFAULT_TEXTS = {
   correctIs: ["正解の案内", "正解は"],
   rankingTitle: ["順位：見出し", "ただいまの順位"],
   yourRank: ["順位：あなた", "あなたは {rank}位"],
+  finalTitle: ["最終結果：見出し", "最終結果"],
+  endTitle: ["おつかれさま画面：見出し", "おつかれさま！"],
   points: ["点数", "{score}点"],
   numberTitle: ["数字：見出し", "来て欲しい数字は？"],
   numberButton: ["数字：送信ボタン", "この数字で送る"],

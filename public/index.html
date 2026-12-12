@@ -218,8 +218,13 @@ function renderGame() {
         ${a === null || a === undefined ? `<div class="sub" style="font-size:.9em">${t("noAnswer")}</div>` : ""}</div>`;
       return;
     }
+    case "end":
+      $app.innerHTML = `<div class="center"><h1>${t("endTitle")}</h1>
+        ${me.rank ? `<div class="big" style="font-size:1.6em">${t("yourRank", { rank: me.rank })}</div><div class="sub">${t("points", { score: me.score })}</div>` : ""}</div>`;
+      return;
     case "ranking":
-      $app.innerHTML = `<div class="center"><h1>${t("rankingTitle")}</h1>
+    case "final":
+      $app.innerHTML = `<div class="center"><h1>${t(s.phase === "final" ? "finalTitle" : "rankingTitle")}</h1>
         <ol class="rank">${(s.top || []).map((r) => `<li><span class="n">${r.rank}</span><span class="nm">${esc(r.name)}</span><span class="sc">${t("points", { score: r.score })}</span></li>`).join("")}</ol>
         ${me.rank ? `<div class="big" style="font-size:1.6em">${t("yourRank", { rank: me.rank })}</div><div class="sub">${t("points", { score: me.score })}</div>` : ""}</div>`;
       return;
@@ -280,6 +285,8 @@ function sampleState(screen, q) {
     case "correct": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 2 } };
     case "wrong": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 0 } };
     case "ranking": return { s: { ...base, phase: "ranking", top }, me };
+    case "final": return { s: { ...base, phase: "final", top }, me };
+    case "end": return { s: { ...base, phase: "end" }, me };
     case "number": return { s: { ...base, phase: "number" }, me };
     case "numberSent": return { s: { ...base, phase: "number" }, me: { ...me, number: 42 } };
   }
