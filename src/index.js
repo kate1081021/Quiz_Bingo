@@ -28,6 +28,24 @@ export function keepsProgress(oldQs, newQs, locked) {
   return locked.every((i) => newQs[i] && shape(newQs[i]) === shape(oldQs[i]));
 }
 
+// 問題の見分け（出さない設定は問題の中身で覚える。枠で並べ替えても付いてくる）
+export const shapeKey = (q) => JSON.stringify([q.text, q.type, q.choices]);
+
+export function shuffled(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// その時点の第何問か（答え合わせした問題の数＋1）
+export function dispNum(st) {
+  if (st.qi < 0) return 0;
+  return Object.keys(st.revealed || {}).filter((k) => +k !== st.qi).length + 1;
+}
+
 const DEFAULT_LIMIT = 20; // 制限時間なしのときの点数計算の基準秒数
 const RANK_PHASES = ["ranking", "final", "end"]; // 順位を配る画面
 const HISTORY_MAX = 30;
@@ -43,7 +61,7 @@ function rid() {
 
 function initialState() {
   return {
-    phase: "lobby", // lobby | question | answering | closed | reveal | ranking | final | end | number
+    phase: "lobby", // lobby | rules | question | answering | closed | reveal | ranking | final | end | number
     qi: -1,
     mode: "full", // full: 問題文+選択肢 / buttons: ボタンのみ
     timer: 0, // 次に回答を開くときの制限時間(秒) 0=なし
@@ -52,8 +70,15 @@ function initialState() {
     limits: {}, // qi -> 早押し計算の基準秒
     revealed: {}, // qi -> true (答え合わせ済み=採点対象)
     rankingTop: 5,
+    shuffle: true, // 出す順番と選択肢の並びをランダムにする
+    skipKeys: [], // 出さない問題（shapeKey）
+    order: [], // 出す順番（questionsの番号）
+    perm: {}, // qi -> 選択肢の並び（元の番号の配列）
   };
 }
+
+// 進行をリセットしても残す設定
+const keepSettings = (s) => ({ mode: s.mode, timer: s.timer, shuffle: s.shuffle !== false, skipKeys: s.skipKeys || [] });
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -73,6 +98,10 @@ export class Room extends DurableObject {
       for (const [k, v] of await st.list({ prefix: "a:" })) {
         const [, qi, pid] = k.split(":");
         this.ansMap(+qi).set(pid, v);
+      }
+      if (!Array.isArray(this.state.order) || this.state.order.length !== this.questions.length) {
+        this.ensurePlan(false);
+        await st.put("state", this.state);
       }
     });
   }
@@ -206,7 +235,8 @@ export class Room extends DurableObject {
       const c = msg.choice | 0;
       const late = s.deadline && now > s.deadline + 300;
       if (s.phase === "answering" && msg.qi === s.qi && q && !m.has(p.id) && !late && c >= 0 && c < q.choices.length) {
-        const a = { c, t: Math.max(0, now - s.openedAt) };
+        // スマホの並び（ランダム）から元の選択肢の番号に直して保存する
+        const a = { c: this.permOf(s.qi)[c], t: Math.max(0, now - s.openedAt) };
         m.set(p.id, a);
         await this.ctx.storage.put(`a:${s.qi}:${p.id}`, a);
         this.scheduleHost();
@@ -259,15 +289,68 @@ export class Room extends DurableObject {
     return this.answers.get(qi) || new Map();
   }
 
+  // ---------- 出す順番・選択肢の並び ----------
+  permOf(qi) {
+    const n = this.questions[qi]?.choices.length || 0;
+    const p = this.state.perm?.[qi];
+    return Array.isArray(p) && p.length === n ? p : [...Array(n).keys()];
+  }
+
+  skippedSet() {
+    const keys = new Set(this.state.skipKeys || []);
+    const out = new Set();
+    this.questions.forEach((q, i) => keys.has(shapeKey(q)) && out.add(i));
+    return out;
+  }
+
+  // 出す問題（出さない問題は除く。ただし今の問題と答え合わせ済みの問題は数に入れる）
+  playList() {
+    const s = this.state, sk = this.skippedSet();
+    return (s.order || []).filter((i) => !sk.has(i) || s.revealed[i] || i === s.qi);
+  }
+
+  // 次に出す問題: 今の問題がまだ答え合わせ前ならもう一度それ、でなければ順番で次のまだの問題
+  nextQi() {
+    const s = this.state;
+    if (s.qi >= 0 && !s.revealed[s.qi] && !this.skippedSet().has(s.qi)) return s.qi;
+    const sk = this.skippedSet();
+    const n = (s.order || []).find((i) => !sk.has(i) && !s.revealed[i] && i !== s.qi);
+    return n ?? -1;
+  }
+
+  // reshuffle=true: もう出した問題の順番と並びはそのまま、まだの問題を並べ直す
+  ensurePlan(reshuffle) {
+    const s = this.state, n = this.questions.length;
+    if (s.shuffle === undefined) s.shuffle = true;
+    if (!Array.isArray(s.skipKeys)) s.skipKeys = [];
+    const locked = new Set(this.lockedQs());
+    const seen = new Set();
+    const old = (s.order || []).filter((i) => Number.isInteger(i) && i >= 0 && i < n && !seen.has(i) && seen.add(i));
+    const keep = reshuffle || !s.shuffle ? old.filter((i) => locked.has(i)) : old;
+    for (const i of locked) if (i < n && !keep.includes(i)) keep.push(i);
+    const rest = [...Array(n).keys()].filter((i) => !keep.includes(i));
+    s.order = [...keep, ...(s.shuffle ? shuffled(rest) : rest)];
+    const perm = {};
+    for (let i = 0; i < n; i++) {
+      const q = this.questions[i], len = q.choices.length, p = s.perm?.[i];
+      const ok = Array.isArray(p) && p.length === len;
+      if (ok && (locked.has(i) || !reshuffle)) perm[i] = p;
+      else if (!locked.has(i) && s.shuffle && q.type !== "ox") perm[i] = shuffled([...Array(len).keys()]);
+      else perm[i] = [...Array(len).keys()];
+    }
+    s.perm = perm;
+  }
+
   // ---------- 参加者への配信 ----------
   publicState() {
     const s = this.state;
     const q = this.questions[s.qi];
-    const out = { phase: s.phase, mode: s.mode, qn: s.qi + 1, total: this.questions.length, deadline: s.deadline, span: s.deadline ? s.deadline - s.openedAt : 0, now: Date.now() };
+    const out = { phase: s.phase, mode: s.mode, qi: s.qi, qn: dispNum(s), total: this.playList().length, deadline: s.deadline, span: s.deadline ? s.deadline - s.openedAt : 0, now: Date.now() };
     if (q && ["question", "answering", "closed", "reveal"].includes(s.phase)) {
       out.q = { text: q.text, type: q.type };
-      if (s.phase !== "question") out.q.choices = q.choices;
-      if (s.phase === "reveal") out.correct = q.answer;
+      const perm = this.permOf(s.qi);
+      if (s.phase !== "question") out.q.choices = perm.map((i) => q.choices[i]);
+      if (s.phase === "reveal") out.correct = perm.indexOf(q.answer);
     }
     return out;
   }
@@ -278,7 +361,7 @@ export class Room extends DurableObject {
     const s = this.state;
     if (["answering", "closed", "reveal"].includes(s.phase)) {
       const a = this.ans(s.qi).get(pid);
-      me.answer = a ? a.c : null;
+      me.answer = a ? this.permOf(s.qi).indexOf(a.c) : null;
       // 回答が始まったあとに参加した人（答えていない）は「ざんねん」「未回答」を出さない
       if (!a && s.openedAt && p.joinedAt > s.openedAt) me.late = true;
     }
@@ -348,7 +431,15 @@ export class Room extends DurableObject {
         return { id: p.id, name: p.name, number: p.number, online: online.has(p.id), score: r.score || 0, correct: r.correct || 0, rank: r.rank, answered: cur.has(p.id) };
       })
       .sort((a, b) => a.rank - b.rank);
-    return { state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0, undoTo: this.undoTarget(), locked: this.lockedQs(), fastest: this.fastest() };
+    const next = this.nextQi();
+    const sk = this.skippedSet();
+    return {
+      state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0, undoTo: this.undoTarget(), locked: this.lockedQs(), fastest: this.fastest(),
+      // 進行用: 今の問題の選択肢の並び（スマホと同じ）・第何問・次の問題・出す順番の一覧
+      perm: s.qi >= 0 ? this.permOf(s.qi) : [], qn: dispNum(s), total: this.playList().length,
+      next, nextNum: next < 0 ? 0 : dispNum({ ...s, qi: next }),
+      plan: (s.order || []).map((qi) => ({ qi, skip: sk.has(qi), done: !!s.revealed[qi] })),
+    };
   }
 
   // 締め切り・答え合わせのとき、正解した人を速い順に（司会が「一番早かったのは…」と読む用）
@@ -377,7 +468,7 @@ export class Room extends DurableObject {
     let prev = h[h.length - 1];
     if (!prev) return null;
     if (prev.phase === "answering" && prev.deadline && prev.deadline <= Date.now() && h.length > 1) prev = h[h.length - 2];
-    return { phase: prev.phase, qi: prev.qi };
+    return { phase: prev.phase, qi: prev.qi, n: dispNum(prev) };
   }
 
   sendHost(ws) {
@@ -411,6 +502,7 @@ export class Room extends DurableObject {
     if (this.lockedQs().length && this.keepsProgress(questions)) {
       // 正解・配点の直しや、後ろへの問題の追加だけなら、回答と進行はそのまま（点数は計算し直し）
       this.questions = questions;
+      this.ensurePlan(true);
       await this.ctx.storage.put("questions", questions);
       this.send(ws, { type: "toast", message: "問題の直しを反映しました（回答と点数はそのまま、計算し直しました）" });
       return this.commit();
@@ -419,8 +511,9 @@ export class Room extends DurableObject {
         // 問題を入れ替えたら回答と進行はリセット(参加者は残す)
     this.answers.clear();
     await this.deletePrefix("a:");
-    this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+    this.state = { ...initialState(), ...keepSettings(s) };
     this.history = [];
+    this.ensurePlan(true);
     await this.ctx.storage.put("questions", questions);
     if (!quiet) this.send(ws, { type: "toast", message: `${questions.length}問を読み込みました` + (errors.length ? `（${errors.length}件の注意あり）` : "") });
     return this.commit();
@@ -444,7 +537,7 @@ export class Room extends DurableObject {
 
     switch (a) {
       case "showQuestion": {
-        const qi = msg.qi ?? s.qi + 1;
+        const qi = msg.qi ?? this.nextQi();
         if (!this.questions[qi]) return err("その問題はありません");
         if (busy()) return;
         return go(() => Object.assign(s, { phase: "question", qi, openedAt: 0, deadline: 0 }));
@@ -493,12 +586,34 @@ export class Room extends DurableObject {
         return go(() => (s.phase = "end"));
       case "lobby":
         return go(() => (s.phase = "lobby"));
+      case "rules":
+        // 第1問の前に、スマホへ軽いルール説明を出す
+        if (busy()) return;
+        return go(() => {
+          s.phase = "rules";
+          s.rulesShown = true;
+        });
       case "number":
         if (busy()) return;
         return go(() => (s.phase = "number"));
       case "mode":
         s.mode = msg.mode === "buttons" ? "buttons" : "full";
         return this.commit();
+      case "shuffle":
+        s.shuffle = !!msg.on;
+        this.ensurePlan(true);
+        return this.commit();
+      case "reshuffle":
+        this.ensurePlan(true);
+        return this.commit();
+      case "skip": {
+        const q = this.questions[msg.qi];
+        if (!q) return;
+        const k = shapeKey(q);
+        s.skipKeys = (s.skipKeys || []).filter((x) => x !== k);
+        if (msg.on) s.skipKeys.push(k);
+        return this.commit();
+      }
       case "timer":
         s.timer = Math.max(0, Math.min(600, msg.sec | 0));
         return this.commit();
@@ -507,8 +622,8 @@ export class Room extends DurableObject {
         if (!prev) return err("これ以上戻れません");
         // 時間切れで締め切った回答受付には戻れない（すぐまた締め切られる）ので、もう1つ前（問題を表示中）へ
         if (prev.phase === "answering" && prev.deadline && prev.deadline <= Date.now() && this.history.length) prev = this.history.pop();
-        // スマホの表示・制限時間の設定は戻さない
-        this.state = { ...prev, mode: s.mode, timer: s.timer };
+        // スマホの表示・制限時間・出す順番の設定は戻さない
+        this.state = { ...prev, ...keepSettings(s), order: s.order, perm: s.perm };
         return this.commit();
       }
       case "rename": {
@@ -568,8 +683,9 @@ export class Room extends DurableObject {
         // 回答と採点をリセット(参加者・数字・問題は残す)
         this.answers.clear();
         await this.deletePrefix("a:");
-        this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+        this.state = { ...initialState(), ...keepSettings(s) };
         this.history = [];
+        this.ensurePlan(true);
         this.send(ws, { type: "toast", message: "点数をリセットしました" });
         return this.commit();
       }
@@ -579,8 +695,9 @@ export class Room extends DurableObject {
         await this.deletePrefix("p:");
         this.answers.clear();
         this.players.clear();
-        this.state = { ...initialState(), mode: s.mode, timer: s.timer };
+        this.state = { ...initialState(), ...keepSettings(s) };
         this.history = [];
+        this.ensurePlan(true);
         for (const w of this.ctx.getWebSockets("player")) w.serializeAttachment({ ...(w.deserializeAttachment() || {}), role: "player", pid: "" });
         this.send(ws, { type: "toast", message: "全データをリセットしました" });
         return this.commit();

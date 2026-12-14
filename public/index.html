@@ -48,6 +48,9 @@
   .timer { height:8px; background:color-mix(in srgb, var(--text) 10%, transparent); border-radius:3px; overflow:hidden; margin-bottom:12px; }
   .timer i { display:block; height:100%; background:var(--accent); transition:width .25s linear; }
   #conn { position:fixed; left:0; right:0; bottom:0; padding:8px calc(8px + env(safe-area-inset-bottom)); text-align:center; font-size:.85em; background:#fff7d6; color:#8a6d00; display:none; }
+  .rules { width:100%; max-width:360px; list-style:none; padding:0; margin:0; text-align:left; display:flex; flex-direction:column; gap:10px; }
+  .rules li { display:flex; gap:12px; align-items:flex-start; padding:14px 16px; border-radius:min(var(--r), 18px); background:color-mix(in srgb, var(--text) 5%, transparent); font-size:1.1em; font-weight:700; line-height:1.45; }
+  .rules .n { flex:none; width:1.7em; height:1.7em; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:.85em; font-weight:900; }
   .err { color:var(--good); font-size:.9em; min-height:1.2em; }
 </style>
 </head>
@@ -138,12 +141,12 @@ function onMsg(m) {
   else if (m.type === "joined") { pid = m.pid; localStorage.setItem(pidKey(), pid); justJoined = true; }
   else if (m.type === "state") {
     clockOffset = m.s.now - Date.now();
-    if (!S || S.phase !== m.s.phase || S.qn !== m.s.qn) sentAnswer = null;
+    if (!S || S.phase !== m.s.phase || S.qi !== m.s.qi) sentAnswer = null;
     S = m.s; ME = m.me; view = { screen: "game" };
     if (S.phase !== "lobby") justJoined = false;
     // 電波が切れている間に押した回答は、つながり直したら送り直す（1つの接続につき1回まで）
     if (S.phase === "answering" && sentAnswer !== null && (ME.answer === null || ME.answer === undefined) && resentOn !== ws) {
-      resentOn = ws; send({ type: "answer", qi: S.qn - 1, choice: sentAnswer });
+      resentOn = ws; send({ type: "answer", qi: S.qi, choice: sentAnswer });
     }
     render();
   }
@@ -204,6 +207,12 @@ function renderGame() {
       if (s.qn > 0 && !justJoined) { $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.5em">${t(s.qn < s.total ? "waitingNext" : "waitingEnd")}</div></div>`; return; }
       $app.innerHTML = `<div class="center"><div class="big" style="font-size:1.6em">${t("joined", { name: me.name })}</div><div class="sub">${t(s.qn === 0 ? "waiting" : s.qn < s.total ? "waitingNext" : "waitingEnd")}</div></div>`;
       return;
+    case "rules": {
+      const lines = String(T.rulesBody).split(/\n/).map((l) => l.trim()).filter(Boolean);
+      $app.innerHTML = `<div class="center"><h1>${t("rulesTitle")}</h1>
+        <ol class="rules">${lines.map((l, i) => `<li><span class="n">${i + 1}</span><span>${esc(fill(l, { group: GROUP, name: me.name }))}</span></li>`).join("")}</ol></div>`;
+      return;
+    }
     case "question":
       $app.innerHTML = `<div class="center"><div class="sub" style="font-weight:700">${qLabel}</div>` +
         (s.mode === "full" && q.text ? `<div class="qtext">${esc(q.text)}</div>` : `<div class="big" style="font-size:1.5em">${t("listen")}</div>`) + `</div>`;
@@ -222,7 +231,7 @@ function renderGame() {
         if (sentAnswer !== null) return; // 連打は1回扱い
         sentAnswer = +b.dataset.i;
         resentOn = ws;
-        send({ type: "answer", qi: s.qn - 1, choice: sentAnswer });
+        send({ type: "answer", qi: s.qi, choice: sentAnswer });
         renderGame();
       }));
       if (s.deadline) startTimer();
@@ -306,6 +315,7 @@ function sampleState(screen, q) {
   switch (screen) {
     case "join": return { view: "join" };
     case "lobby": return { s: { ...base, phase: "lobby", qn: 0 }, me };
+    case "rules": return { s: { ...base, phase: "rules", qn: 0 }, me };
     case "question": return { s: { ...base, phase: "question" }, me };
     case "answering": return { s: { ...base, phase: "answering", deadline: Date.now() + 12000, span: 20000 }, me };
     case "ox": return { s: { ...base, phase: "answering", q: { type: "ox", text: "タコの足は10本である", choices: ["○", "×"] } }, me };
