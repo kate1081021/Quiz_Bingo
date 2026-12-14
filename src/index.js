@@ -4,6 +4,9 @@ import { parseQuestions, cleanQuestions } from "./questions.js";
 
 export { Registry } from "./registry.js";
 
+// 開発モードの設定を上書きしたとき、前の設定をいくつまで残すか
+const CONFIG_HISTORY_MAX = 30;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -95,6 +98,8 @@ export class Room extends DurableObject {
       this.history = (await st.get("history")) || [];
       this.questions = (await st.get("questions")) || [];
       this.config = (await st.get("config")) || { texts: {}, style: {} };
+      this.config = { texts: this.config.texts || {}, style: this.config.style || {} };
+      this.configHistory = (await st.get("configHistory")) || [];
       this.players = new Map();
       for (const [, p] of await st.list({ prefix: "p:" })) this.players.set(p.id, p);
       this.answers = new Map(); // qi -> Map(pid -> {c, t})
@@ -481,7 +486,7 @@ export class Room extends DurableObject {
   }
 
   sendHost(ws) {
-    this.send(ws, { type: "host", v: this.hostView(), config: this.config });
+    this.send(ws, { type: "host", v: this.hostView(), config: this.config, configHistory: this.configHistory });
   }
 
   async pushHistory() {
@@ -697,10 +702,23 @@ export class Room extends DurableObject {
         return this.applyQuestions(ws, questions, errors);
       }
       case "saveConfig": {
-
-        this.config = { texts: msg.config?.texts || {}, style: msg.config?.style || {} };
-        await this.ctx.storage.put("config", this.config);
-        this.broadcastConfig();
+        // 上書きする前の設定を履歴に残す（まちがえて消しても開発モードから戻せるように）
+        const before = this.config;
+        const next = { texts: msg.config?.texts || {}, style: msg.config?.style || {} };
+        // 古い画面からの保存で、ほかの画面で保存した設定を消さないように
+        if (msg.base !== undefined && JSON.stringify(msg.base) !== JSON.stringify(before)) {
+          this.sendHost(ws);
+          return this.send(ws, { type: "error", message: "ほかの画面で設定が変わっていました。最新を読み込んだので、もう一度直して保存してください" });
+        }
+        if (JSON.stringify(before) !== JSON.stringify(next)) {
+          if (Object.keys(before.texts || {}).length || Object.keys(before.style || {}).length) {
+            this.configHistory = [{ at: Date.now(), config: before }, ...this.configHistory].slice(0, CONFIG_HISTORY_MAX);
+          }
+          this.config = next;
+          await this.ctx.storage.put({ config: this.config, configHistory: this.configHistory });
+          this.broadcastConfig();
+          for (const w of this.ctx.getWebSockets("host")) this.sendHost(w);
+        }
         return this.send(ws, { type: "toast", message: "保存しました" });
       }
       case "resetScores": {
