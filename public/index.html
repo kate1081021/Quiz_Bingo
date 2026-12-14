@@ -141,12 +141,12 @@ function onMsg(m) {
   else if (m.type === "joined") { pid = m.pid; localStorage.setItem(pidKey(), pid); justJoined = true; }
   else if (m.type === "state") {
     clockOffset = m.s.now - Date.now();
-    if (!S || S.phase !== m.s.phase || S.qn !== m.s.qn) sentAnswer = null;
+    if (!S || S.phase !== m.s.phase || S.qi !== m.s.qi) sentAnswer = null;
     S = m.s; ME = m.me; view = { screen: "game" };
     if (S.phase !== "lobby") justJoined = false;
     // 電波が切れている間に押した回答は、つながり直したら送り直す（1つの接続につき1回まで）
     if (S.phase === "answering" && sentAnswer !== null && (ME.answer === null || ME.answer === undefined) && resentOn !== ws) {
-      resentOn = ws; send({ type: "answer", qi: S.qn - 1, choice: sentAnswer });
+      resentOn = ws; send({ type: "answer", qi: S.qi, choice: sentAnswer });
     }
     render();
   }
@@ -231,7 +231,7 @@ function renderGame() {
         if (sentAnswer !== null) return; // 連打は1回扱い
         sentAnswer = +b.dataset.i;
         resentOn = ws;
-        send({ type: "answer", qi: s.qn - 1, choice: sentAnswer });
+        send({ type: "answer", qi: s.qi, choice: sentAnswer });
         renderGame();
       }));
       if (s.deadline) startTimer();
