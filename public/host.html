@@ -614,7 +614,7 @@ function renderLook() {
   ${groups.map(([g, keys]) => `<div class="card"><div class="label">${g}</div><div class="devgrid">
     ${keys.map((k) => { const [label, , kind] = DEFAULT_STYLE[k]; return `<label>${esc(label)}</label><span class="row">${styleInput(k, kind, st[k])}${k in devDraft.style ? `<button class="b" data-def="${k}" style="padding:4px 10px">初期値</button>` : ""}</span>`; }).join("")}
   </div></div>`).join("")}
-  <div class="card"><div class="label">文言（空にすると初期値）　<code>{group}</code> 枠の名前　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
+  <div class="card"><div class="label">文言（空にすると初期値）　<code>{group}</code> 枠の名前　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{total}</code> 全問題数　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
     ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def, kind]]) => `<label for="t-${k}">${esc(label)}</label>` + (kind === "multi"
       ? `<textarea id="t-${k}" data-t="${k}" rows="${def.split("\n").length}" placeholder="${esc(def)}" style="min-height:0;font-family:inherit;font-size:inherit">${esc(devDraft.texts?.[k] ?? "")}</textarea>`
       : `<input type="text" id="t-${k}" data-t="${k}" value="${esc(devDraft.texts?.[k] ?? "")}" placeholder="${esc(def)}">`)).join("")}
