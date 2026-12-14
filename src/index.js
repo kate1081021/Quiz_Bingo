@@ -483,7 +483,8 @@ export class Room extends DurableObject {
           s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
         });
       case "final":
-        if (busy()) return;
+        // 途中で終えるとき（early）は受付中でもそのまま最終結果へ。答え合わせしていない問題は点数に入らない
+        if (!msg.early && busy()) return;
         return go(() => {
           s.phase = "final";
           s.rankingTop = Math.max(1, Math.min(50, msg.top | 0 || s.rankingTop || 5));
