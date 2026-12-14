@@ -39,7 +39,8 @@ window.DEFAULT_TEXTS = {
 // 見た目の初期値。[ラベル, 初期値, 種類]。種類: color / font / size / radius / onoff / pattern
 window.DEFAULT_STYLE = {
   fontFamily: ["文字の種類（フォント）", "lineseed", "font"],
-  font: ["文字の大きさ（倍率）", "1", "size"],
+  font: ["文字の大きさ（全体）", "1", "size"],
+  head: ["見出しの大きさ", "1", "size"],
   bg: ["背景の色", "#ffffff", "color"],
   pattern: ["背景の模様", "geo", "pattern"],
   text: ["文字の色", "#2b2f36", "color"],
@@ -87,6 +88,7 @@ window.applyLook = function (st, doc = document) {
   const r = doc.documentElement.style;
   for (const k of ["bg", "text", "sub", "accent", "c1", "c2", "c3", "c4", "good", "bad"]) r.setProperty("--" + k, st[k]);
   r.setProperty("--f", parseFloat(st.font) || 1);
+  r.setProperty("--fh", parseFloat(st.head) || 1);
   r.setProperty("--r", (parseFloat(st.radius) || 0) + "px");
   r.setProperty("--sh", st.shadow === "off" ? "0" : "1");
   const f = FONTS[st.fontFamily] || FONTS.lineseed;
