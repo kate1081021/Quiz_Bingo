@@ -7,17 +7,17 @@
 <title>クイズ</title>
 <script src="/config.js"></script>
 <style>
-  :root { --bg:#fff; --text:#2b2f36; --sub:#8a8f98; --accent:#16a3dc; --c1:#f0465a; --c2:#2f86f0; --c3:#f3a712; --c4:#22b363; --good:#f0465a; --bad:#2f86f0; --f:1; --fh:1; --r:20px; --sh:1; --ff:"LINE Seed JP"; }
+  :root { --bg:#fff; --text:#2b2f36; --sub:#8a8f98; --accent:#16a3dc; --c1:#f0465a; --c2:#2f86f0; --c3:#f3a712; --c4:#22b363; --good:#f0465a; --bad:#2f86f0; --f:1; --fh:1; --r:20px; --sh:1; --ff:"LINE Seed JP"; --pd:1; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
     font-family:var(--ff),-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;
     font-synthesis:none;
     font-size:calc(17px * var(--f)); -webkit-user-select:none; user-select:none; }
-  html[data-pattern=dots] body { background-image:radial-gradient(color-mix(in srgb, var(--text) 7%, transparent) 2px, transparent 2.5px); background-size:22px 22px; }
-  html[data-pattern=stripe] body { background-image:repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 5%, transparent) 0 10px, transparent 10px 22px); }
-  html[data-pattern=grid] body { background-image:linear-gradient(color-mix(in srgb, var(--text) 6%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--text) 6%, transparent) 1px, transparent 1px); background-size:24px 24px; }
+  html[data-pattern=dots] body { background-image:radial-gradient(color-mix(in srgb, var(--text) calc(7% * var(--pd)), transparent) 2px, transparent 2.5px); background-size:22px 22px; }
+  html[data-pattern=stripe] body { background-image:repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) calc(5% * var(--pd)), transparent) 0 10px, transparent 10px 22px); }
+  html[data-pattern=grid] body { background-image:linear-gradient(color-mix(in srgb, var(--text) calc(6% * var(--pd)), transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--text) calc(6% * var(--pd)), transparent) 1px, transparent 1px); background-size:24px 24px; }
   html[data-pattern=geo] body { background:transparent; }
-  html[data-pattern=geo]::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; background:var(--text); opacity:.12;
+  html[data-pattern=geo]::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; background:var(--text); opacity:calc(.12 * var(--pd));
     -webkit-mask:url(/img/geo.png) center top / 100% auto repeat-y; mask:url(/img/geo.png) center top / 100% auto repeat-y; }
   #app { min-height:100%; display:flex; flex-direction:column; padding:max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
   .center { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:18px; }
