@@ -263,11 +263,14 @@ function onMsg(m) {
 }
 
 // ---- 長押しボタン ----
+// 長押し中に画面が描き直されると押していたボタンが消えてしまうので、離すまで描き直しを待つ
+let holding = false, renderLater = false;
+function holdEnd() { holding = false; if (renderLater) { renderLater = false; render(); } }
 function bindHold(el, fn, ms = 900) {
   let t;
   el.style.setProperty("--hold", ms + "ms");
-  const start = (e) => { e.preventDefault(); el.classList.add("holding"); t = setTimeout(() => { el.classList.remove("holding"); fn(); }, ms); };
-  const stop = () => { clearTimeout(t); el.classList.remove("holding"); };
+  const start = (e) => { e.preventDefault(); holding = true; el.classList.add("holding"); t = setTimeout(() => { el.classList.remove("holding"); fn(); holdEnd(); }, ms); };
+  const stop = () => { clearTimeout(t); if (!el.classList.contains("holding")) return; el.classList.remove("holding"); holdEnd(); };
   el.addEventListener("pointerdown", start);
   ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => el.addEventListener(ev, stop));
   el.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -275,6 +278,7 @@ function bindHold(el, fn, ms = 900) {
 
 function render() {
   if (!V) { root.innerHTML = `<div class="login muted">接続中…</div>`; return; }
+  if (holding) { renderLater = true; updateLive(); return; }
   const s = V.state, total = joined().length;
   // 入力中の欄は再描画で消さない
   const active = document.activeElement;
@@ -361,6 +365,13 @@ function primaryAction() {
   }
 }
 
+// まだ問題が残っているのに終えたいとき用（最後まで出したあとは「最終結果を出す」があるので出さない）
+function canFinishEarly() {
+  const s = V.state;
+  if (["final", "end"].includes(s.phase) || s.qi < 0) return false;
+  return (QPH.includes(s.phase) && !s.revealed[s.qi]) || V.next >= 0;
+}
+
 // 出す順番の一覧。チェック=出す、「出す」でその問題を今出す
 function planRows() {
   const s = V.state, busy = s.phase === "answering";
@@ -400,6 +411,7 @@ function renderRun() {
         ${s.phase === "answering" ? "" : `<button class="b" id="lobby">待機画面に戻す</button>`}
         ${s.phase === "lobby" && s.qi < 0 && !s.rulesShown && V.next >= 0 ? `<button class="b" id="skiprules">ルール説明をとばして第1問へ</button>` : ""}
         ${s.phase === "lobby" && s.rulesShown ? `<button class="b" id="rules">ルール説明をもう一度出す</button>` : ""}
+        ${canFinishEarly() ? `<button class="b danger hold" id="finish" style="margin-left:auto">長押しでクイズを終える</button>` : ""}
       </div>
       ${s.phase === "answering" && V.undoTo?.phase === "question" ? `<div class="hint" style="margin-top:6px">戻してもう一度回答スタートすると、答えた人も答え直しになります</div>` : ""}
     </div>
@@ -442,6 +454,7 @@ function renderRun() {
   if ($("lobby")) $("lobby").onclick = () => cmd("lobby");
   if ($("skiprules")) $("skiprules").onclick = () => cmd("showQuestion", { qi: V.next, at: { phase: s.phase, qi: s.qi } });
   if ($("rules")) $("rules").onclick = () => cmd("rules", { at: { phase: s.phase, qi: s.qi } });
+  if ($("finish")) bindHold($("finish"), () => cmd("final", { top: topN, early: true, at: { phase: V.state.phase, qi: V.state.qi } }), 1200);
   $("mode").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mode", { mode: b.dataset.m })));
   $("timer").onchange = (e) => cmd("timer", { sec: +e.target.value });
   main.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => cmd("showQuestion", { qi: +b.dataset.go })));
