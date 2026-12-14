@@ -131,9 +131,13 @@ export class Registry extends DurableObject {
     if (path === "/api/groups/save") {
       // 複数の枠の問題をまとめて保存（枠をまたいで問題を移したときも1回で済むように）
       const groups = await this.groups();
-      for (const u of Array.isArray(body.groups) ? body.groups : []) {
+      const list = Array.isArray(body.groups) ? body.groups : [];
+      // 古い画面からの保存で、ほかの画面で足した問題を消さないように。読み込んだときの版(rev)と違えば保存しない
+      const stale = list.filter((u) => { const g = groups.find((x) => x.id === u.id); return g && u.base !== undefined && u.base !== (g.rev || 0); });
+      if (stale.length) return json({ error: "ほかの画面で問題が書きかわっていました。最新を読み込んだので、もう一度直して保存してください", stale: stale.map((u) => u.id) }, 409);
+      for (const u of list) {
         const g = groups.find((x) => x.id === u.id);
-        if (g) g.questions = cleanQuestions(u.questions);
+        if (g) { g.questions = cleanQuestions(u.questions); g.rev = (g.rev || 0) + 1; }
       }
       await st.put("groups", groups);
       return json({ groups });

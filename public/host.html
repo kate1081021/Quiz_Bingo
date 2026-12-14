@@ -146,7 +146,7 @@
 <script src="/sound.js"></script>
 <script>
 let key = localStorage.getItem("hostKey") || "";
-let V = null, CFG = { texts: {}, style: {} }, tab = localStorage.getItem("hostTab") || "run";
+let V = null, CFG = { texts: {}, style: {} }, CFG_HIST = [], tab = localStorage.getItem("hostTab") || "run";
 let ws, retry = 0, online = false, clockOffset = 0, tickIv = null, preview = null;
 let topN = 5;
 // 主催画面は枠ごとにURLが分かれている: /host.html?r=<枠id>（参加は /?r=<枠id>）。URLに無いときは枠の一覧を出す
@@ -188,7 +188,29 @@ async function api(path, body) {
   if (!r.ok) { toast(j.error || "エラーが起きました"); throw new Error(j.error); }
   return j;
 }
-async function loadReg() { REG = await api("/api/rooms"); }
+// 枠の一覧と問題を読み直す。編集していない問題の下書きは最新から作り直す
+async function loadReg() {
+  const old = REG, next = await api("/api/rooms");
+  if (gDrafts) {
+    for (const g of next.groups) {
+      const o = old.groups.find((x) => x.id === g.id);
+      if (gDrafts[g.id] && (o?.rev || 0) !== (g.rev || 0) && !(o && gDirty(o))) delete gDrafts[g.id];
+    }
+    if (!old.groups.some((o) => gDirty(o))) gDrafts = null;
+  }
+  REG = next;
+}
+// ほかの画面で問題を足したり直したりしても、ここが古いままにならないように
+let regAt = Date.now();
+async function refreshReg() {
+  if (!V || holding) return;
+  const before = JSON.stringify(REG.groups);
+  try { await loadReg(); } catch { return; }
+  regAt = Date.now();
+  if (JSON.stringify(REG.groups) !== before) { autoSync(); render(); }
+}
+setInterval(refreshReg, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshReg(); });
 const roomName = (id) => groupOf(id)?.name || REG.rooms.find((x) => x.id === id)?.name || id;
 const joinUrl = (id) => groupOf(id) ? location.origin + "/" + slugOf(id) : location.origin + "/?r=" + id;
 // 参加用QR（会場で見せる・印刷して貼る用）
@@ -257,7 +279,8 @@ document.addEventListener("visibilitychange", () => {
   setTimeout(() => { if (pongAt < sent && ws && ws.readyState === 1) reconnectHost(); }, 3000);
 });
 function onMsg(m) {
-  if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); Sound.onState(V.state, clockOffset, V.questions[V.state.qi]?.bonus > 1); autoSync(); render(); }
+  if (m.type === "config") setCFG(m.config);
+  else if (m.type === "host") { V = m.v; setCFG(m.config); CFG_HIST = m.configHistory || []; clockOffset = V.now - Date.now(); Sound.onState(V.state, clockOffset, V.questions[V.state.qi]?.bonus > 1); autoSync(); render(); }
   else if (m.type === "toast") toast(m.message);
   else if (m.type === "error") toast(m.message);
   else if (m.type === "preview") { preview = m; render(); }
@@ -530,7 +553,8 @@ function renderQuestions() {
   if ($("apply")) bindHold($("apply"), async () => {
     const qs = csvMode === "add" ? [...cg.questions, ...preview.questions] : preview.questions;
     const n = preview.questions.length;
-    await api("/api/groups/save", { groups: [{ id: cg.id, questions: qs }] });
+    try { await api("/api/groups/save", { groups: [{ id: cg.id, questions: qs, base: cg.rev || 0 }] }); }
+    catch { await loadReg(); render(); return; }
     await loadReg();
     if (gDrafts) gDrafts[cg.id] = groupOf(cg.id).questions.map(toEdit);
     if (cg.id === roomGroup()) cmd("importQuestions", { questions: groupOf(cg.id).questions, quiet: true });
@@ -580,6 +604,7 @@ function renderNumbers() {
 
 // ---- 開発モード ----
 // 編集中の内容は devDraft に持つ（参加者の出入りで画面が描き直されても消えない）
+let devBase = null; // 下書きを作ったときの設定。保存のときに送って、古い画面からの上書きを防ぐ
 let devDraft = null, devScreen = "answering", devRoom = null;
 const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["rules", "ルール"], ["question", "問題"], ["bonus", "特別問題"], ["answering", "回答"], ["ox", "○×"], ["correct", "正解"], ["wrong", "不正解"], ["ranking", "順位"], ["final", "最終結果"], ["end", "おつかれさま"], ["number", "数字"]];
 function draftStyle() { return makeConfig({ style: devDraft.style }).style; }
@@ -590,6 +615,15 @@ function pushPreview() {
   f.contentWindow.postMessage({ type: "preview", config: devDraft, screen: devScreen, group: roomName(room) }, location.origin);
 }
 window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.type === "previewReady") pushPreview(); });
+// 主催の設定を最新にそろえる。編集していない下書きは捨てて、最新の設定から作り直す
+// （古い下書きのまま「保存して反映」を押して、ほかで保存した設定を消さないように）
+function setCFG(c) {
+  const next = { texts: c?.texts || {}, style: c?.style || {} };
+  if (JSON.stringify(next) === JSON.stringify(CFG)) return;
+  if (devDraft && !devDirty()) devDraft = null;
+  CFG = next;
+}
+const fmtTime = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 function devDirty() { return JSON.stringify(devDraft) !== JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} }); }
 function setStyle(k, v) {
   if (String(v).toLowerCase() === String(DEFAULT_STYLE[k][1]).toLowerCase()) delete devDraft.style[k];
@@ -613,7 +647,7 @@ function renderDev() {
 }
 function renderLook() {
   const main = document.getElementById("devbody");
-  if (!devDraft || devRoom !== room) { devDraft = JSON.parse(JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} })); devRoom = room; }
+  if (!devDraft || devRoom !== room) { devDraft = JSON.parse(JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} })); devRoom = room; devBase = CFG; }
   const st = draftStyle();
   for (const id in FONTS) loadFont(id);
   const groups = [["文字", ["fontFamily", "font", "head", "text", "sub"]], ["背景", ["bg", "pattern", "patternDepth", "patternContrast"]], ["ボタン", ["accent", "c1", "c2", "c3", "c4", "radius", "shadow"]], ["答え合わせ", ["good", "bad"]]];
@@ -641,6 +675,7 @@ function renderLook() {
       <button class="b" id="undo">もとに戻す</button>
       <button class="b primary" id="save" style="width:auto;padding:12px 30px;font-size:16px">保存して反映</button></div>
     <div class="hint" id="dirty" style="text-align:center;margin-top:6px;visibility:${devDirty() ? "visible" : "hidden"}">まだ保存していません（参加者のスマホはそのまま）</div>
+    ${CFG_HIST.length ? `<div class="row" style="justify-content:center;margin-top:10px"><select id="hist"><option value="">前の設定に戻す…</option>${CFG_HIST.map((h, i) => `<option value="${i}">${esc(fmtTime(h.at))} より前の設定</option>`).join("")}</select></div>` : ""}
   </div></div>`;
   main.querySelectorAll("[data-theme]").forEach((b) => (b.onclick = () => { const keep = Object.fromEntries(["font", "head", "patternDepth", "patternContrast"].filter((k) => devDraft.style[k]).map((k) => [k, devDraft.style[k]])); devDraft.style = {}; const next = { ...THEMES[b.dataset.theme].style, ...keep }; for (const k in next) setStyle(k, next[k]); renderDev(); }));
   main.querySelectorAll("[data-s]").forEach((i) => (i.oninput = () => { setStyle(i.dataset.s, i.value); const sz = document.getElementById("sz-" + i.dataset.s); if (sz) sz.textContent = (+i.value).toFixed(2) + "倍"; }));
@@ -648,7 +683,9 @@ function renderLook() {
   main.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { if (i.value.trim() === "") delete devDraft.texts[i.dataset.t]; else devDraft.texts[i.dataset.t] = i.value; pushPreview(); markDirty(); }));
   main.querySelectorAll("[data-scr]").forEach((b) => (b.onclick = () => { devScreen = b.dataset.scr; main.querySelectorAll("[data-scr]").forEach((x) => x.classList.toggle("on", x === b)); pushPreview(); }));
   document.getElementById("undo").onclick = () => { devDraft = null; renderDev(); };
-  document.getElementById("save").onclick = () => { cmd("saveConfig", { config: devDraft }); devDraft = null; };
+  document.getElementById("save").onclick = () => { cmd("saveConfig", { config: devDraft, base: devBase }); CFG = devBase = JSON.parse(JSON.stringify(devDraft)); markDirty(); };
+  const hs = document.getElementById("hist");
+  if (hs) hs.onchange = () => { const h = CFG_HIST[hs.value]; if (!h) return; devDraft = JSON.parse(JSON.stringify({ texts: h.config.texts || {}, style: h.config.style || {} })); devBase = CFG; renderDev(); toast("前の設定を出しました。よければ「保存して反映」"); };
   pushPreview();
 }
 
@@ -674,6 +711,7 @@ const QUIZ_TEMPLATES = [
   ["白紙から", [eq("", "4", [], -1)]],
 ];
 // 枠ごとの編集中の問題: gDrafts[枠id] = [...]。qDraft はいま開いている枠のもの
+let gBase = {}; // 下書きを作ったときの枠の版。保存のときに送って、古い画面からの上書きを防ぐ
 let gDrafts = null, qGroup = "", qDraft = null, qRoom = null, qSel = 0, qScreen = "answering";
 const QSCREENS = [["question", "問題"], ["answering", "回答"], ["correct", "正解"], ["wrong", "不正解"]];
 const toEdit = (q) => ({ text: q.text || "", type: q.type === "ox" ? "ox" : String(Math.min(4, Math.max(2, q.choices.length))),
@@ -708,7 +746,7 @@ function qDirtyText() {
 function renderQuiz() {
   const main = document.getElementById("devbody");
   if (!gDrafts) gDrafts = {};
-  for (const g of REG.groups) if (!gDrafts[g.id]) gDrafts[g.id] = g.questions.map(toEdit);
+  for (const g of REG.groups) if (!gDrafts[g.id]) { gDrafts[g.id] = g.questions.map(toEdit); gBase[g.id] = g.rev || 0; }
   if (qRoom !== room) { qRoom = room; qSel = 0; }
   qGroup = roomGroup();
   qDraft = gDrafts[qGroup] || null;
@@ -748,7 +786,8 @@ function renderQuiz() {
       const bad = gDrafts[d.id].findIndex((e) => qProblem(e));
       if (bad >= 0) { if (d.id === qGroup) { qSel = bad; drawQList(true); } return toast(`${d.name} 第${bad + 1}問: ${qProblem(gDrafts[d.id][bad])}`); }
     }
-    await api("/api/groups/save", { groups: dirty.map((d) => ({ id: d.id, questions: gDrafts[d.id].map(toSave) })) });
+    try { await api("/api/groups/save", { groups: dirty.map((d) => ({ id: d.id, questions: gDrafts[d.id].map(toSave), base: gBase[d.id] ?? (d.rev || 0) })) }); }
+    catch { gDrafts = null; await loadReg(); renderQuiz(); return; }
     await loadReg();
     if (dirty.some((d) => d.id === roomGroup())) cmd("importQuestions", { questions: groupOf(roomGroup()).questions, quiet: true });
     gDrafts = null; renderQuiz();
