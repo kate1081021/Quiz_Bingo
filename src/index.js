@@ -6,13 +6,11 @@ export { Registry } from "./registry.js";
 
 // 開発モードの設定を上書きしたとき、前の設定をいくつまで残すか
 const CONFIG_HISTORY_MAX = 30;
-// 一時的な復旧用の合言葉のハッシュ（復旧が終わったら /api/pitr ごと消す）
-const PITR_HASH = "8c58fae5624d5e7efa531bfcaba4834f2f9093cef1b0d460682368d442aee207";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/ws" || url.pathname === "/api/check" || url.pathname.startsWith("/api/pitr/")) {
+    if (url.pathname === "/ws" || url.pathname === "/api/check") {
       const room = (url.searchParams.get("room") || "main").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "main";
       const stub = env.ROOM.get(env.ROOM.idFromName(room === "main" ? "main" : "room:" + room));
       return stub.fetch(request);
@@ -147,35 +145,9 @@ export class Room extends DurableObject {
       server.serializeAttachment({ role, pid: role === "player" && this.players.has(pid) ? pid : "", at: Date.now() });
       return new Response(null, { status: 101, webSocket: client });
     }
-    if (url.pathname.startsWith("/api/pitr/")) return this.pitr(url);
     if (url.pathname === "/api/check") {
       const key = decodeURIComponent(request.headers.get("x-key") || "");
       return Response.json({ ok: this.checkKey(key) }, { status: this.checkKey(key) ? 200 : 403 });
-    }
-    return new Response("not found", { status: 404 });
-  }
-
-  // 一時的な復旧用（12/14 消えた見た目・文言を取り戻す。終わったら消す）
-  // peek: 指定時刻に巻き戻して再起動 → read: 中身を見る → restore: peekで返った undo で今に戻す
-  async pitr(url) {
-    const tok = new TextEncoder().encode(url.searchParams.get("token") || "");
-    const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", tok))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (hex !== PITR_HASH) return new Response("forbidden", { status: 403 });
-    const st = this.ctx.storage, p = url.pathname;
-    const restart = () => setTimeout(() => this.ctx.abort("pitr"), 300);
-    if (p === "/api/pitr/peek") {
-      const bm = await st.getBookmarkForTime(Number(url.searchParams.get("t")));
-      const undo = await st.onNextSessionRestoreBookmark(bm);
-      restart();
-      return Response.json({ bm, undo });
-    }
-    if (p === "/api/pitr/read") {
-      return Response.json({ config: this.config, questions: this.questions.length, players: this.players.size, phase: this.state.phase });
-    }
-    if (p === "/api/pitr/restore") {
-      const undo = await st.onNextSessionRestoreBookmark(url.searchParams.get("bm"));
-      restart();
-      return Response.json({ undo });
     }
     return new Response("not found", { status: 404 });
   }
