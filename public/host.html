@@ -82,6 +82,17 @@
   button.ans.on { background:#2aa876; border-color:#2aa876; color:#fff; }
   button.oxb { font-size:22px; padding:6px 22px; }
   button.oxb.on { background:#2aa876; border-color:#2aa876; color:#fff; }
+  .fast { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
+  .fast .fr { display:flex; gap:10px; align-items:baseline; padding:3px 0; }
+  .fast .fn { width:1.4em; text-align:right; color:var(--sub); }
+  .fast .fname { flex:1; font-weight:700; font-size:17px; overflow-wrap:anywhere; }
+  #qrbox { position:fixed; inset:0; z-index:20; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:20px; text-align:center; }
+  #qrbox[hidden] { display:none; }
+  #qrbox .qname { font-size:26px; font-weight:700; }
+  #qrbox img { width:min(70vh, 86vw); height:auto; image-rendering:pixelated; }
+  #qrbox code { font-size:18px; overflow-wrap:anywhere; }
+  #qrbox .qrbtn { display:inline-block; width:auto; padding:12px 24px; font-size:16px; text-decoration:none; color:inherit; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  #qrbox .qrbtn.primary { color:#fff; background:var(--accent); border-color:var(--accent); }
   header .back { color:var(--sub); text-decoration:none; font-size:14px; }
   header b.gname { font-size:20px; }
   a.b.openbtn { display:inline-block; padding:10px 16px; border-radius:10px; border:1px solid; text-decoration:none; color:#fff; background:var(--accent); border-color:var(--accent); font-weight:700; white-space:nowrap; }
@@ -121,6 +132,9 @@
 <body>
 <div id="root"></div>
 <div id="toast"></div>
+<div id="qrbox" hidden></div>
+<script src="/vendor/qrcode.js"></script>
+<script src="/sound.js"></script>
 <script>
 let key = localStorage.getItem("hostKey") || "";
 let V = null, CFG = { texts: {}, style: {} }, tab = localStorage.getItem("hostTab") || "run";
@@ -138,18 +152,22 @@ const slugOf = (id) => groupOf(id)?.slug || id;
 const hostUrl = (id) => location.origin + "/host.html?r=" + slugOf(id);
 const normQs = (qs) => JSON.stringify((qs || []).map((q) => toSave(toEdit(q))));
 const groupOutdated = () => { const g = groupOf(roomGroup()); return !!(g && V && normQs(g.questions) !== normQs(V.questions)); };
-// 回答がまだ無いイベントは、枠の中身が変わっていたら自動で最新にする
+// 出した問題の問題文・選択肢が同じまま（正解・配点の直し、後ろに足しただけ）なら、回答と点数を残したまま反映できる
+const qShape = (q) => { const e = toSave(toEdit(q)); return JSON.stringify([e.text, e.type, e.choices]); };
+const keepsProgress = (qs) => (V.locked || []).every((i) => qs[i] && V.questions[i] && qShape(qs[i]) === qShape(V.questions[i]));
+const resetsProgress = (qs) => hasProgress() && !keepsProgress(qs);
+// 枠の中身が変わっていたら自動で最新にする（回答と点数が消えてしまう直しのときだけ、長押しで確かめてから）
 const synced = {};
 function autoSync() {
   const g = groupOf(roomGroup());
-  if (!g || hasProgress() || !groupOutdated()) return;
+  if (!g || !groupOutdated() || resetsProgress(g.questions)) return;
   const k = room + normQs(g.questions);
   if (synced[room] === k) return;
   synced[room] = k; cmd("importQuestions", { questions: g.questions, quiet: true });
 }
 // 回答が始まったあとに枠の問題を直したときだけ出す
 function groupPicker() {
-  return groupOutdated() && hasProgress() ? `<div class="card row"><span class="hint" style="flex:1">この枠の問題が書きかわっています（反映すると回答と点数はリセット）</span><button class="b hold" id="gsync">長押しで最新にする</button></div>` : "";
+  return groupOutdated() && resetsProgress(groupOf(roomGroup()).questions) ? `<div class="card row"><span class="hint" style="flex:1">この枠の問題が書きかわっています（反映すると回答と点数はリセット）</span><button class="b hold" id="gsync">長押しで最新にする</button></div>` : "";
 }
 function bindGroupPicker() {
   const el = document.getElementById("gsync");
@@ -164,6 +182,22 @@ async function api(path, body) {
 async function loadReg() { REG = await api("/api/rooms"); }
 const roomName = (id) => groupOf(id)?.name || REG.rooms.find((x) => x.id === id)?.name || id;
 const joinUrl = (id) => groupOf(id) ? location.origin + "/" + slugOf(id) : location.origin + "/?r=" + id;
+// 参加用QR（会場で見せる・印刷して貼る用）
+function qrDataUrl(url) {
+  const q = qrcode(0, "M"); q.addData(url); q.make();
+  const n = q.getModuleCount(), cell = 12, pad = 4 * cell, size = n * cell + pad * 2;
+  const c = document.createElement("canvas"); c.width = c.height = size;
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, size, size); x.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(pad + k * cell, pad + r * cell, cell, cell);
+  return c.toDataURL("image/png");
+}
+function showQR(id) {
+  const url = joinUrl(id), img = qrDataUrl(url), box = document.getElementById("qrbox");
+  box.innerHTML = `<div class="qname">${esc(roomName(id))}</div><img src="${img}" alt="参加用QR"><code>${esc(url)}</code>
+    <div class="row" style="justify-content:center"><a class="b qrbtn" href="${img}" download="参加QR_${esc(roomName(id))}.png">画像で保存</a><button class="b primary qrbtn" id="qrclose">閉じる</button></div>`;
+  box.hidden = false;
+  document.getElementById("qrclose").onclick = () => (box.hidden = true);
+}
 const root = document.getElementById("root");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const PH = { lobby: "待機中", question: "問題を表示中", answering: "回答受付中", closed: "締め切り", reveal: "答え合わせ", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付中" };
@@ -214,7 +248,7 @@ document.addEventListener("visibilitychange", () => {
   setTimeout(() => { if (pongAt < sent && ws && ws.readyState === 1) reconnectHost(); }, 3000);
 });
 function onMsg(m) {
-  if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); autoSync(); render(); }
+  if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); Sound.onState(V.state, clockOffset); autoSync(); render(); }
   else if (m.type === "toast") toast(m.message);
   else if (m.type === "error") toast(m.message);
   else if (m.type === "preview") { preview = m; render(); }
@@ -266,7 +300,7 @@ function renderMenu() {
   <main>
   <div class="card hint">枠ごとに主催画面と参加URLが分かれています。進行するときは、その枠の「主催画面を開く」から入ってください（ブックマークしておくと安心です）。<br>参加者にはその枠の参加URLを配ります。</div>
   <div class="card">${REG.groups.map((g) => `<div class="menu-row"><div class="info"><b style="font-size:17px">${esc(g.name)}</b> <span class="muted">${g.questions.length}問</span>
-      <div class="row" style="margin-top:4px;gap:6px"><span class="muted" style="font-size:13px">参加URL</span><code>${esc(joinUrl(g.id))}</code><button class="b mini" data-copy="${esc(joinUrl(g.id))}">コピー</button></div></div>
+      <div class="row" style="margin-top:4px;gap:6px"><span class="muted" style="font-size:13px">参加URL</span><code>${esc(joinUrl(g.id))}</code><button class="b mini" data-copy="${esc(joinUrl(g.id))}">コピー</button><button class="b mini" data-qr="${g.id}">QR</button></div></div>
     <div class="acts"><a class="b openbtn" href="${esc(hostUrl(g.id))}">主催画面を開く</a>
       <button class="b mini" data-ren="${g.id}">名前を変える</button><button class="b mini danger hold" data-del="${g.id}">長押しで消す</button></div></div>`).join("") || '<div class="muted">まだ枠がありません</div>'}
     <div class="row" style="margin-top:12px"><input type="text" id="gname" placeholder="新しい枠の名前（例：ゲームネタ）" maxlength="40" style="flex:1;min-width:0"><button class="b" id="gmake">＋ 枠を作る</button></div></div>
@@ -274,6 +308,7 @@ function renderMenu() {
   const $ = (id) => document.getElementById(id);
   const make = async () => { const name = $("gname").value.trim(); if (!name) return toast("枠の名前を入れてください"); await api("/api/groups", { name }); await loadReg(); renderMenu(); toast(`「${name}」を作りました`); };
   $("gmake").onclick = make; $("gname").onkeydown = (e) => e.key === "Enter" && make();
+  root.querySelectorAll("[data-qr]").forEach((b) => (b.onclick = () => showQR(b.dataset.qr)));
   root.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("コピーしました"); } catch { toast(b.dataset.copy); } }));
   root.querySelectorAll("[data-ren]").forEach((b) => (b.onclick = () => {
     const td = b.closest(".menu-row").querySelector(".info"), g = groupOf(b.dataset.ren);
@@ -330,7 +365,9 @@ function renderRun() {
           ${q.choices.map((c, i) => `<div class="opt ${i === q.answer ? "ok" : ""}"><span class="sw" style="background:${COLORS[i]}"></span><span class="tx">${esc(c)}${i === q.answer ? "　✔正解" : ""}</span>
             <span class="bar"><i style="width:${(V.counts[i] / totalAns) * 100}%;background:${COLORS[i]}"></i></span><span class="ct">${V.counts[i]}</span></div>`).join("")}
           <div class="row" style="margin-top:10px"><span>回答 <b id="ansc">${V.answeredCount}</b> / 参加 ${joined().length}人</span>
-          ${s.phase === "answering" && s.deadline ? `<span style="margin-left:auto" class="big-time" id="cd"></span>` : ""}</div>`
+          ${s.phase === "answering" && s.deadline ? `<span style="margin-left:auto" class="big-time" id="cd"></span>` : ""}</div>
+          ${V.fastest ? `<div class="fast"><div class="label">速く正解した人（正解 ${V.fastest.count}人）</div>
+            ${V.fastest.top.map((f, i) => `<div class="fr"><span class="fn">${i + 1}</span><span class="fname">${esc(f.name)}</span><span class="muted">${(f.t / 1000).toFixed(2)}秒</span></div>`).join("") || '<div class="muted">正解した人はいません</div>'}</div>` : ""}`
         : `<div class="muted">${s.phase === "ranking" ? "順位を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "final" ? "最終結果を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "end" ? "参加者のスマホは「おつかれさま」と自分の順位のままです。" : s.phase === "number" ? "参加者が数字を送信できます。「数字」タブで確認できます。" : "参加者は待機画面です。"}</div>`}
       </div>
       <button class="b primary" id="primary" ${fn ? "" : "disabled"}>${esc(label)}</button>
@@ -341,6 +378,10 @@ function renderRun() {
       ${s.phase === "answering" && V.undoTo?.phase === "question" ? `<div class="hint" style="margin-top:6px">戻してもう一度回答スタートすると、答えた人も答え直しになります</div>` : ""}
     </div>
     <div>
+      <div class="card">
+        <div class="label">参加URL</div>
+        <div class="row" style="gap:6px"><code style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(joinUrl(room))}</code><button class="b" id="qrshow">QRを出す</button></div>
+      </div>
       <div class="card">
         <div class="label">スマホの表示</div>
         <div class="seg" id="mode"><button data-m="full" class="${s.mode === "full" ? "on" : ""}">問題文＋選択肢</button><button data-m="buttons" class="${s.mode === "buttons" ? "on" : ""}">ボタンのみ</button></div>
@@ -355,6 +396,11 @@ function renderRun() {
       <div class="card">
         <div class="label">順位発表</div>
         <div class="row">上位 <input type="number" id="topn" value="${topN}" min="1" max="50" style="width:70px"> 人 <button class="b" id="rank" ${s.phase === "answering" ? "disabled" : ""}>順位を出す</button></div>
+      </div>
+      <div class="card">
+        <div class="label">音（この画面から会場スピーカーへ）</div>
+        <div class="row"><span class="seg" id="snd"><button data-on="1" class="${Sound.st.on ? "on" : ""}">鳴らす</button><button data-on="0" class="${Sound.st.on ? "" : "on"}">鳴らさない</button></span>
+          <input type="range" id="vol" min="0" max="1" step="0.05" value="${Sound.st.vol}" style="flex:1;min-width:80px" ${Sound.st.on ? "" : "disabled"}><button class="b" id="sndtest" ${Sound.st.on ? "" : "disabled"}>試す</button></div>
       </div>
       <div class="card">
         <div class="label">来て欲しい数字</div>
@@ -375,6 +421,11 @@ function renderRun() {
   $("topn").onkeydown = (e) => e.key === "Enter" && e.target.blur();
   $("rank").onclick = () => { $("topn").blur(); cmd("ranking", { top: topN }); };
   $("num").onclick = () => cmd("number");
+  $("qrshow").onclick = () => showQR(room);
+  $("snd").querySelectorAll("button").forEach((b) => (b.onclick = () => { Sound.setOn(b.dataset.on === "1"); render(); }));
+  $("vol").oninput = (e) => Sound.setVol(+e.target.value);
+  $("vol").onchange = (e) => e.target.blur();
+  $("sndtest").onclick = () => Sound.test();
   bindGroupPicker();
   clearInterval(tickIv);
   if ($("cd")) {
@@ -404,7 +455,7 @@ function renderQuestions() {
     <div class="row" style="margin-top:8px"><button class="b" id="check">中身を確認</button>
       ${preview && cg ? `<button class="b hold" id="apply">長押しで「${esc(cg.name)}」に入れる（${preview.questions.length}問）</button><button class="b" id="cancel">やめる</button>` : ""}</div>
     ${preview && preview.errors.length ? `<div style="color:#c62828;margin-top:8px;white-space:pre-wrap">${esc(preview.errors.join("\n"))}</div>` : ""}
-    ${preview && cg ? `<div class="hint" style="margin-top:6px">「${esc(cg.name)}」は ${csvMode === "add" ? `今の${cg.questions.length}問の後ろに足して ${cg.questions.length + preview.questions.length}問` : `${preview.questions.length}問に置きかわります`}。${cg.id === roomGroup() && hasProgress() ? "このイベントの回答と点数はリセットされます。" : ""}</div>` : ""}
+    ${preview && cg ? `<div class="hint" style="margin-top:6px">「${esc(cg.name)}」は ${csvMode === "add" ? `今の${cg.questions.length}問の後ろに足して ${cg.questions.length + preview.questions.length}問` : `${preview.questions.length}問に置きかわります`}。${cg.id === roomGroup() && resetsProgress(csvMode === "add" ? [...cg.questions, ...preview.questions] : preview.questions) ? "このイベントの回答と点数はリセットされます。" : ""}</div>` : ""}
   </div>
   <div class="card">
     <div class="label">${preview ? "確認中の内容（まだ読み込んでいません）" : `この枠で出す問題（${V.questions.length}問）`}</div>
@@ -583,7 +634,14 @@ const gDirty = (g) => !!(gDrafts && gDrafts[g.id] && JSON.stringify(gDrafts[g.id
 const qDirty = () => REG.groups.some(gDirty);
 const hasProgress = () => V.state.qi >= 0 || V.players.some((p) => p.score > 0);
 function markQDirty() {
-  const el = document.getElementById("qdirty"); if (el) el.style.visibility = qDirty() ? "visible" : "hidden";
+  const el = document.getElementById("qdirty"); if (el) { el.style.visibility = qDirty() ? "visible" : "hidden"; el.innerHTML = qDirtyText(); }
+}
+// 保存したときに、このイベントの回答と点数がどうなるか
+function qDirtyText() {
+  const d = gDrafts && gDrafts[roomGroup()];
+  if (!hasProgress() || !d || !gDirty(groupOf(roomGroup()))) return "まだ保存していません";
+  return resetsProgress(d.map(toSave)) ? "まだ保存していません<br>出した問題の文や選択肢を変えたので、保存するとこのイベントの回答と点数はリセットされます"
+    : "まだ保存していません<br>保存しても回答と点数はそのまま（正解・配点を直した分は計算し直します）";
 }
 
 function renderQuiz() {
@@ -609,7 +667,7 @@ function renderQuiz() {
     <div class="row actbar" style="justify-content:center;margin-top:10px">
       <button class="b" id="qundo">もとに戻す</button>
       <button class="b primary ${holdSave ? "hold" : ""}" id="qsave" style="width:auto;padding:12px 24px;font-size:16px">${holdSave ? "長押しで保存" : "保存"}</button></div>
-    <div class="hint" id="qdirty" style="text-align:center;margin-top:6px;visibility:${qDirty() ? "visible" : "hidden"}">まだ保存していません${holdSave ? "<br>いまの枠を保存すると、このイベントの回答と点数はリセットされます" : ""}</div>
+    <div class="hint" id="qdirty" style="text-align:center;margin-top:6px;visibility:${qDirty() ? "visible" : "hidden"}">${qDirtyText()}</div>
   </div></div>`;
   const $ = (id) => document.getElementById(id);
   main.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => {

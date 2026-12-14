@@ -22,6 +22,12 @@ export default {
 // 全角/半角・前後の空白・大文字小文字の違いは同じとみなす
 export const normKey = (v) => String(v ?? "").normalize("NFKC").trim().toLowerCase();
 
+// 出した問題の問題文・種類・選択肢が同じままなら true（正解・配点だけの直し、後ろに足しただけ）
+export function keepsProgress(oldQs, newQs, locked) {
+  const shape = (q) => q && JSON.stringify([q.text, q.type, q.choices]);
+  return locked.every((i) => newQs[i] && shape(newQs[i]) === shape(oldQs[i]));
+}
+
 const DEFAULT_LIMIT = 20; // 制限時間なしのときの点数計算の基準秒数
 const RANK_PHASES = ["ranking", "final", "end"]; // 順位を配る画面
 const HISTORY_MAX = 30;
@@ -342,7 +348,27 @@ export class Room extends DurableObject {
         return { id: p.id, name: p.name, number: p.number, online: online.has(p.id), score: r.score || 0, correct: r.correct || 0, rank: r.rank, answered: cur.has(p.id) };
       })
       .sort((a, b) => a.rank - b.rank);
-    return { state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0, undoTo: this.undoTarget() };
+    return { state: s, questions: this.questions, players, counts, answeredCount: cur.size, now: Date.now(), canUndo: this.history.length > 0, undoTo: this.undoTarget(), locked: this.lockedQs(), fastest: this.fastest() };
+  }
+
+  // 締め切り・答え合わせのとき、正解した人を速い順に（司会が「一番早かったのは…」と読む用）
+  fastest() {
+    const s = this.state, q = this.questions[s.qi];
+    if (!q || !["closed", "reveal"].includes(s.phase)) return null;
+    const ok = [...this.ans(s.qi).entries()].filter(([, a]) => a.c === q.answer).sort((x, y) => x[1].t - y[1].t);
+    return { count: ok.length, top: ok.slice(0, 5).map(([pid, a]) => ({ name: this.players.get(pid)?.name || "?", t: a.t })) };
+  }
+
+  // もう出した・答えがある問題の番号。ここの問題文と選択肢が変わらなければ、正解や配点を直しても回答と点数は残せる
+  lockedQs() {
+    const set = new Set(Object.keys(this.state.revealed).map(Number));
+    for (const [qi, m] of this.answers) if (m.size) set.add(qi);
+    for (const h of [this.state, ...this.history]) if (h.qi >= 0) set.add(h.qi);
+    return [...set].sort((a, b) => a - b);
+  }
+
+  keepsProgress(questions) {
+    return keepsProgress(this.questions, questions, this.lockedQs());
   }
 
   // 「1つ戻す」で戻る先（主催のボタンに表示する）
@@ -382,6 +408,13 @@ export class Room extends DurableObject {
 
   async applyQuestions(ws, questions, errors, quiet) {
     const s = this.state;
+    if (this.lockedQs().length && this.keepsProgress(questions)) {
+      // 正解・配点の直しや、後ろへの問題の追加だけなら、回答と進行はそのまま（点数は計算し直し）
+      this.questions = questions;
+      await this.ctx.storage.put("questions", questions);
+      this.send(ws, { type: "toast", message: "問題の直しを反映しました（回答と点数はそのまま、計算し直しました）" });
+      return this.commit();
+    }
     this.questions = questions;
         // 問題を入れ替えたら回答と進行はリセット(参加者は残す)
     this.answers.clear();
