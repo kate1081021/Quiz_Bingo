@@ -419,7 +419,7 @@ function renderRun() {
       <button class="b primary" id="primary" ${fn ? "" : "disabled"}>${esc(label)}</button>
       <div class="row" style="margin-top:12px">
         <button class="b" id="undo" ${V.canUndo ? "" : "disabled"}>${esc(undoLabel())}</button>
-        ${s.phase === "answering" ? "" : `<button class="b" id="lobby">待機画面に戻す</button>`}
+        ${s.phase === "answering" ? "" : s.phase === "end" ? `<button class="b hold" id="again">長押しで次の回へ（点数リセット・並べ直し）</button>` : `<button class="b" id="lobby">待機画面に戻す</button>`}
         ${s.phase === "lobby" && s.qi < 0 && !s.rulesShown && V.next >= 0 ? `<button class="b" id="skiprules">ルール説明をとばして第1問へ</button>` : ""}
         ${s.phase === "lobby" && s.rulesShown ? `<button class="b" id="rules">ルール説明をもう一度出す</button>` : ""}
         ${canFinishEarly() ? `<button class="b danger hold" id="finish" style="margin-left:auto">長押しでクイズを終える</button>` : ""}
@@ -464,6 +464,7 @@ function renderRun() {
   $("primary").onclick = () => { document.activeElement?.blur?.(); const f = primaryAction()[1]; if (f) f(); };
   $("undo").onclick = () => cmd("undo");
   if ($("lobby")) $("lobby").onclick = () => cmd("lobby");
+  if ($("again")) bindHold($("again"), () => cmd("lobby", { at: { phase: "end", qi: s.qi } }), 1500);
   if ($("skiprules")) $("skiprules").onclick = () => cmd("showQuestion", { qi: V.next, at: { phase: s.phase, qi: s.qi } });
   if ($("rules")) $("rules").onclick = () => cmd("rules", { at: { phase: s.phase, qi: s.qi } });
   if ($("finish")) bindHold($("finish"), () => cmd("final", { top: topN, early: true, at: { phase: V.state.phase, qi: V.state.qi } }), 1200);
@@ -825,7 +826,7 @@ function drawQList(scroll) {
 function renderReset() {
   const main = document.getElementById("main");
   main.innerHTML = `
-  <div class="card"><b>点数だけリセット</b><div class="hint">回答と点数を消して第1問の前に戻します。参加者・数字・問題は残ります。ラウンドを分けたいときにも使えます。</div>
+  <div class="card"><b>点数だけリセット</b><div class="hint">回答と点数を消して第1問の前に戻します。出す順番も並べ直し、外したチェックも全部戻ります。参加者・数字・問題は残ります。ラウンドを分けたいときにも使えます。</div>
     <button class="b danger hold" id="rs" style="margin-top:10px">長押しで点数をリセット</button></div>
   <div class="card"><b>全データをリセット（リハーサルのあと用）</b><div class="hint">参加者・回答・点数・数字を全部消します。問題と開発モードの設定は残ります。参加者はもう一度名前を入れ直します。</div>
     <button class="b danger hold" id="ra" style="margin-top:10px">長押しで全部リセット</button></div>

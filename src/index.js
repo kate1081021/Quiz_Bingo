@@ -506,6 +506,15 @@ export class Room extends DurableObject {
     }
   }
 
+  // 回答・点数・進行を消して、出す順番もまっさらに（チェックも全部戻して並べ直す）。参加者・数字・問題は残す
+  async resetRound() {
+    this.answers.clear();
+    await this.deletePrefix("a:");
+    this.state = { ...initialState(), ...keepSettings(this.state), skipKeys: [] };
+    this.history = [];
+    this.ensurePlan(true);
+  }
+
   async applyQuestions(ws, questions, errors, quiet) {
     const s = this.state;
     if (this.lockedQs().length && this.keepsProgress(questions)) {
@@ -594,6 +603,12 @@ export class Room extends DurableObject {
       case "end":
         return go(() => (s.phase = "end"));
       case "lobby":
+        // おつかれさまのあとに待機へ戻したら、次の回として最初から（点数リセット・並べ直し）
+        if (s.phase === "end") {
+          await this.resetRound();
+          this.send(ws, { type: "toast", message: "点数をリセットして、問題を並べ直しました" });
+          return this.commit();
+        }
         return go(() => (s.phase = "lobby"));
       case "rules":
         // 第1問の前に、スマホへ軽いルール説明を出す
@@ -690,11 +705,7 @@ export class Room extends DurableObject {
       }
       case "resetScores": {
         // 回答と採点をリセット(参加者・数字・問題は残す)
-        this.answers.clear();
-        await this.deletePrefix("a:");
-        this.state = { ...initialState(), ...keepSettings(s) };
-        this.history = [];
-        this.ensurePlan(true);
+        await this.resetRound();
         this.send(ws, { type: "toast", message: "点数をリセットしました" });
         return this.commit();
       }
@@ -704,7 +715,7 @@ export class Room extends DurableObject {
         await this.deletePrefix("p:");
         this.answers.clear();
         this.players.clear();
-        this.state = { ...initialState(), ...keepSettings(s) };
+        this.state = { ...initialState(), ...keepSettings(s), skipKeys: [] };
         this.history = [];
         this.ensurePlan(true);
         for (const w of this.ctx.getWebSockets("player")) w.serializeAttachment({ ...(w.deserializeAttachment() || {}), role: "player", pid: "" });
