@@ -43,7 +43,7 @@ function rid() {
 
 function initialState() {
   return {
-    phase: "lobby", // lobby | question | answering | closed | reveal | ranking | final | end | number
+    phase: "lobby", // lobby | rules | question | answering | closed | reveal | ranking | final | end | number
     qi: -1,
     mode: "full", // full: 問題文+選択肢 / buttons: ボタンのみ
     timer: 0, // 次に回答を開くときの制限時間(秒) 0=なし
@@ -492,6 +492,13 @@ export class Room extends DurableObject {
         return go(() => (s.phase = "end"));
       case "lobby":
         return go(() => (s.phase = "lobby"));
+      case "rules":
+        // 第1問の前に、スマホへ軽いルール説明を出す
+        if (busy()) return;
+        return go(() => {
+          s.phase = "rules";
+          s.rulesShown = true;
+        });
       case "number":
         if (busy()) return;
         return go(() => (s.phase = "number"));

@@ -200,7 +200,7 @@ function showQR(id) {
 }
 const root = document.getElementById("root");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const PH = { lobby: "待機中", question: "問題を表示中", answering: "回答受付中", closed: "締め切り", reveal: "答え合わせ", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付中" };
+const PH = { lobby: "待機中", rules: "ルール説明", question: "問題を表示中", answering: "回答受付中", closed: "締め切り", reveal: "答え合わせ", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付中" };
 const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
 
 function toast(m) { const el = document.getElementById("toast"); el.textContent = m; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => (el.style.display = "none"), 2600); }
@@ -328,7 +328,7 @@ const QPH = ["question", "answering", "closed", "reveal"];
 function undoLabel() {
   const u = V.undoTo;
   if (!u) return "↶ 1つ戻す";
-  const UPH = { question: "表示", answering: "回答受付", closed: "締め切り", reveal: "答え合わせ", lobby: "待機画面", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付" };
+  const UPH = { question: "表示", answering: "回答受付", closed: "締め切り", reveal: "答え合わせ", lobby: "待機画面", rules: "ルール説明", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付" };
   return `↶ 1つ戻す（${QPH.includes(u.phase) ? `第${u.qi + 1}問の` : ""}${UPH[u.phase] || u.phase}へ）`;
 }
 function primaryAction() {
@@ -337,7 +337,9 @@ function primaryAction() {
   const at = { phase: s.phase, qi: s.qi };
   const nextQ = next < n ? [`第${next + 1}問を出す`, () => cmd("showQuestion", { qi: next, at })] : null;
   switch (s.phase) {
-    case "lobby": return nextQ || (n ? ["最終結果を出す", () => cmd("final", { top: topN, at })] : ["この枠にはまだ問題がありません（開発モードで作れます）", null]);
+    // 始める前はまずルール説明（一度出したら次は第1問）
+    case "lobby": if (s.qi < 0 && !s.rulesShown && n) return ["ルール説明を出す", () => cmd("rules", { at })];
+      return nextQ || (n ? ["最終結果を出す", () => cmd("final", { top: topN, at })] : ["この枠にはまだ問題がありません（開発モードで作れます）", null]);
     case "question": return ["選択肢を出す（回答スタート）", () => cmd("open", { at })];
     case "answering": return ["締め切る", () => cmd("close", { at })];
     case "closed": return ["答え合わせ", () => cmd("reveal", { at })];
@@ -346,6 +348,7 @@ function primaryAction() {
     case "final": return ["終わりにする（おつかれさま画面へ）", () => cmd("end", { at })];
     case "end": return ["クイズは終わりました", null];
     case "number": return ["数字の受付を終えて待機画面へ", () => cmd("lobby", { at })];
+    case "rules": return nextQ || ["待機画面に戻す", () => cmd("lobby", { at })];
   }
 }
 
@@ -368,12 +371,14 @@ function renderRun() {
           ${s.phase === "answering" && s.deadline ? `<span style="margin-left:auto" class="big-time" id="cd"></span>` : ""}</div>
           ${V.fastest ? `<div class="fast"><div class="label">速く正解した人（正解 ${V.fastest.count}人）</div>
             ${V.fastest.top.map((f, i) => `<div class="fr"><span class="fn">${i + 1}</span><span class="fname">${esc(f.name)}</span><span class="muted">${(f.t / 1000).toFixed(2)}秒</span></div>`).join("") || '<div class="muted">正解した人はいません</div>'}</div>` : ""}`
-        : `<div class="muted">${s.phase === "ranking" ? "順位を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "final" ? "最終結果を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "end" ? "参加者のスマホは「おつかれさま」と自分の順位のままです。" : s.phase === "number" ? "参加者が数字を送信できます。「数字」タブで確認できます。" : "参加者は待機画面です。"}</div>`}
+        : `<div class="muted">${s.phase === "ranking" ? "順位を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "final" ? "最終結果を表示中（参加者のスマホに上位" + s.rankingTop + "人と自分の順位）" : s.phase === "end" ? "参加者のスマホは「おつかれさま」と自分の順位のままです。" : s.phase === "number" ? "参加者が数字を送信できます。「数字」タブで確認できます。" : s.phase === "rules" ? "参加者のスマホにルール説明を表示中（文言は開発モードで変えられます）" : "参加者は待機画面です。"}</div>`}
       </div>
       <button class="b primary" id="primary" ${fn ? "" : "disabled"}>${esc(label)}</button>
       <div class="row" style="margin-top:12px">
         <button class="b" id="undo" ${V.canUndo ? "" : "disabled"}>${esc(undoLabel())}</button>
         ${s.phase === "answering" ? "" : `<button class="b" id="lobby">待機画面に戻す</button>`}
+        ${s.phase === "lobby" && s.qi < 0 && !s.rulesShown && V.questions.length ? `<button class="b" id="skiprules">ルール説明をとばして第1問へ</button>` : ""}
+        ${s.phase === "lobby" && s.rulesShown ? `<button class="b" id="rules">ルール説明をもう一度出す</button>` : ""}
       </div>
       ${s.phase === "answering" && V.undoTo?.phase === "question" ? `<div class="hint" style="margin-top:6px">戻してもう一度回答スタートすると、答えた人も答え直しになります</div>` : ""}
     </div>
@@ -413,6 +418,8 @@ function renderRun() {
   $("primary").onclick = () => { document.activeElement?.blur?.(); const f = primaryAction()[1]; if (f) f(); };
   $("undo").onclick = () => cmd("undo");
   if ($("lobby")) $("lobby").onclick = () => cmd("lobby");
+  if ($("skiprules")) $("skiprules").onclick = () => cmd("showQuestion", { qi: 0, at: { phase: s.phase, qi: s.qi } });
+  if ($("rules")) $("rules").onclick = () => cmd("rules", { at: { phase: s.phase, qi: s.qi } });
   $("mode").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mode", { mode: b.dataset.m })));
   $("timer").onchange = (e) => cmd("timer", { sec: +e.target.value });
   $("pickgo").onclick = () => cmd("showQuestion", { qi: +$("pick").value });
@@ -523,7 +530,7 @@ function renderNumbers() {
 // ---- 開発モード ----
 // 編集中の内容は devDraft に持つ（参加者の出入りで画面が描き直されても消えない）
 let devDraft = null, devScreen = "answering", devRoom = null;
-const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["question", "問題"], ["answering", "回答"], ["ox", "○×"], ["correct", "正解"], ["wrong", "不正解"], ["ranking", "順位"], ["final", "最終結果"], ["end", "おつかれさま"], ["number", "数字"]];
+const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["rules", "ルール"], ["question", "問題"], ["answering", "回答"], ["ox", "○×"], ["correct", "正解"], ["wrong", "不正解"], ["ranking", "順位"], ["final", "最終結果"], ["end", "おつかれさま"], ["number", "数字"]];
 function draftStyle() { return makeConfig({ style: devDraft.style }).style; }
 function pushPreview() {
   const f = document.getElementById("pv");
@@ -570,7 +577,9 @@ function renderLook() {
     ${keys.map((k) => { const [label, , kind] = DEFAULT_STYLE[k]; return `<label>${esc(label)}</label><span class="row">${styleInput(k, kind, st[k])}${k in devDraft.style ? `<button class="b" data-def="${k}" style="padding:4px 10px">初期値</button>` : ""}</span>`; }).join("")}
   </div></div>`).join("")}
   <div class="card"><div class="label">文言（空にすると初期値）　<code>{group}</code> 枠の名前　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
-    ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def]]) => `<label for="t-${k}">${esc(label)}</label><input type="text" id="t-${k}" data-t="${k}" value="${esc(devDraft.texts?.[k] ?? "")}" placeholder="${esc(def)}">`).join("")}
+    ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def, kind]]) => `<label for="t-${k}">${esc(label)}</label>` + (kind === "multi"
+      ? `<textarea id="t-${k}" data-t="${k}" rows="${def.split("\n").length}" placeholder="${esc(def)}" style="min-height:0;font-family:inherit;font-size:inherit">${esc(devDraft.texts?.[k] ?? "")}</textarea>`
+      : `<input type="text" id="t-${k}" data-t="${k}" value="${esc(devDraft.texts?.[k] ?? "")}" placeholder="${esc(def)}">`)).join("")}
   </div></div>
   </div>
   <div class="pvcol">
