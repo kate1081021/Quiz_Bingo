@@ -3,7 +3,8 @@
 //   種類: 4択 / 3択 / 2択 / ○×   (空なら選択肢の数で判断)
 //   正解: 番号(1〜4) か 選択肢の文字そのもの。○×なら ○ か ×
 //   配点: 空なら1000
-//   採点: 「早押し」なら速いほど高得点(配点〜配点の半分)。空なら正解で配点そのまま
+//   採点: いまは使っていない（全問「速いほど高得点」）
+//   特別: 「2倍」「3」など。点数がその倍率になる特別問題（ふだんの流れには出ず、主催が好きなときに出す）。空=ふつう
 
 export function parseTable(text) {
   text = String(text || "").replace(/^﻿/, "");
@@ -49,6 +50,15 @@ const normOX = (s) => {
   return s;
 };
 
+// 特別問題の倍率（「2倍」「2」「×2」「ｘ３」など）。ふつうの問題は 0
+export const BONUS_MAX = 100;
+export function parseBonus(v) {
+  const m = String(v ?? "").normalize("NFKC").match(/\d+(\.\d+)?/);
+  const x = m ? Math.round(+m[0]) : 0;
+  return x > 1 ? Math.min(BONUS_MAX, x) : 0;
+}
+const cleanBonus = (v) => (Math.round(+v) > 1 ? Math.min(BONUS_MAX, Math.round(+v)) : 0);
+
 export function parseQuestions(text) {
   const rows = parseTable(text);
   const errors = [];
@@ -56,7 +66,7 @@ export function parseQuestions(text) {
   if (!rows.length) return { questions, errors };
 
   // 見出し行があれば列の位置をそこから決める
-  let col = { type: 0, text: 1, c: [2, 3, 4, 5], answer: 6, points: 7, scoring: 8 };
+  let col = { type: 0, text: 1, c: [2, 3, 4, 5], answer: 6, points: 7, scoring: 8, bonus: 9 };
   let start = 0;
   const head = rows[0];
   if (head.some((h) => /問題/.test(h))) {
@@ -70,6 +80,7 @@ export function parseQuestions(text) {
       answer: find(/正解|答え/),
       points: find(/配点|点数|ポイント/),
       scoring: find(/採点|方式|早押し/),
+      bonus: find(/特別|倍率|ボーナス/),
     };
   }
   const get = (r, i) => (i >= 0 && i < r.length ? r[i] : "");
@@ -105,6 +116,7 @@ export function parseQuestions(text) {
       continue;
     }
     const pts = parseInt(get(r, col.points), 10);
+    const bonus = parseBonus(get(r, col.bonus)) || parseBonus((get(r, col.scoring).match(/\d+\s*倍/) || [""])[0]);
     questions.push({
       text: qtext,
       type,
@@ -112,6 +124,7 @@ export function parseQuestions(text) {
       answer,
       points: pts > 0 ? pts : 1000,
       speed: /早押し|はやおし|スピード|speed/i.test(get(r, col.scoring)),
+      ...(bonus > 1 ? { bonus } : {}),
     });
   }
   return { questions, errors };
@@ -123,6 +136,7 @@ export function cleanQuestions(list) {
     .filter((q) => q && Array.isArray(q.choices) && q.choices.length >= 2 && q.choices.length <= 4 && q.answer >= 0 && q.answer < q.choices.length)
     .slice(0, 500)
     .map((q) => ({
+      ...(cleanBonus(q.bonus) ? { bonus: cleanBonus(q.bonus) } : {}),
       text: String(q.text ?? "").slice(0, 300),
       type: q.type === "ox" ? "ox" : String(q.choices.length),
       choices: q.type === "ox" ? ["○", "×"] : q.choices.map((c) => String(c ?? "").slice(0, 80)),

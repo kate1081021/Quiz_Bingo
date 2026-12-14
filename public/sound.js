@@ -112,7 +112,7 @@ const Sound = (() => {
 
   // 主催画面に届いた状態の変わり目で鳴らす
   let prev = null, last = null;
-  function onState(s, offset) {
+  function onState(s, offset, bonus) {
     const p = prev;
     last = { s, offset };
     prev = { phase: s.phase, qi: s.qi, openedAt: s.openedAt };
@@ -122,6 +122,8 @@ const Sound = (() => {
     if (!p || p.phase === s.phase) return;
     if (p.phase === "answering" && s.phase === "closed") fx.gong();
     if (p.phase === "closed" && s.phase === "reveal") fx.chime();
+    // 特別問題を出したとき
+    if (bonus && s.phase === "question" && p.phase !== "answering") fx.fanfare(false);
     if (s.phase === "ranking") fx.fanfare(false);
     if (s.phase === "final") fx.fanfare(true);
   }
