@@ -82,6 +82,14 @@
   button.ans.on { background:#2aa876; border-color:#2aa876; color:#fff; }
   button.oxb { font-size:22px; padding:6px 22px; }
   button.oxb.on { background:#2aa876; border-color:#2aa876; color:#fff; }
+  .plist { max-height:340px; overflow:auto; margin:0 -4px; }
+  .prow { display:flex; align-items:center; gap:8px; padding:5px 4px; border-bottom:1px solid #f0f1f3; }
+  .prow label { flex:1; min-width:0; display:flex; align-items:center; gap:8px; cursor:pointer; }
+  .prow input { width:18px; height:18px; flex:none; margin:0; }
+  .prow .pn { width:2.2em; flex:none; color:var(--sub); font-variant-numeric:tabular-nums; }
+  .prow .pt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .prow.off .pt, .prow.off .pn { color:#b8bcc3; text-decoration:line-through; }
+  .prow.cur { background:#fff4f4; }
   .fast { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
   .fast .fr { display:flex; gap:10px; align-items:baseline; padding:3px 0; }
   .fast .fn { width:1.4em; text-align:right; color:var(--sub); }
@@ -323,19 +331,20 @@ function renderMenu() {
 
 // ---- 進行 ----
 // 次に出す問題: 今の問題がまだ答え合わせしていなければ、もう一度その問題（出しただけで戻したときに飛ばさない）
-function nextIndex() { const s = V.state; return s.qi >= 0 && !s.revealed[s.qi] ? s.qi : s.qi + 1; }
+// 順番はサーバーが決める（ランダム／作った順、出さない問題は飛ばす）
+function nextIndex() { return V.next; }
 const QPH = ["question", "answering", "closed", "reveal"];
 function undoLabel() {
   const u = V.undoTo;
   if (!u) return "↶ 1つ戻す";
   const UPH = { question: "表示", answering: "回答受付", closed: "締め切り", reveal: "答え合わせ", lobby: "待機画面", ranking: "順位発表", final: "最終結果", end: "終了", number: "数字の受付" };
-  return `↶ 1つ戻す（${QPH.includes(u.phase) ? `第${u.qi + 1}問の` : ""}${UPH[u.phase] || u.phase}へ）`;
+  return `↶ 1つ戻す（${QPH.includes(u.phase) ? `第${u.n}問の` : ""}${UPH[u.phase] || u.phase}へ）`;
 }
 function primaryAction() {
   const s = V.state, n = V.questions.length, next = nextIndex();
   // at = 押したときの画面。二度押し・古い画面のまま押したときにサーバーが無視できるように
   const at = { phase: s.phase, qi: s.qi };
-  const nextQ = next < n ? [`第${next + 1}問を出す`, () => cmd("showQuestion", { qi: next, at })] : null;
+  const nextQ = next >= 0 && next < n ? [`第${V.nextNum}問を出す`, () => cmd("showQuestion", { qi: next, at })] : null;
   switch (s.phase) {
     case "lobby": return nextQ || (n ? ["最終結果を出す", () => cmd("final", { top: topN, at })] : ["この枠にはまだ問題がありません（開発モードで作れます）", null]);
     case "question": return ["選択肢を出す（回答スタート）", () => cmd("open", { at })];
@@ -349,6 +358,18 @@ function primaryAction() {
   }
 }
 
+// 出す順番の一覧。チェック=出す、「出す」でその問題を今出す
+function planRows() {
+  const s = V.state, busy = s.phase === "answering";
+  let n = 0;
+  return V.plan.map((p) => {
+    const q = V.questions[p.qi], cur = p.qi === s.qi && QPH.includes(s.phase);
+    const num = p.skip && !p.done && !cur ? "" : ++n;
+    return `<div class="prow ${p.skip ? "off" : ""} ${cur ? "cur" : ""}"><label><input type="checkbox" data-skip="${p.qi}" ${p.skip ? "" : "checked"}><span class="pn">${num}</span><span class="pt">${esc(q?.text || "（問題文なし）")}</span></label>
+      ${p.done ? '<span class="muted">済</span>' : `<button class="b mini" data-go="${p.qi}" ${busy ? "disabled" : ""}>出す</button>`}</div>`;
+  }).join("") || '<div class="muted">問題がありません</div>';
+}
+
 function renderRun() {
   const s = V.state, q = V.questions[s.qi];
   const [label, fn] = primaryAction();
@@ -360,10 +381,10 @@ function renderRun() {
   <div class="grid">
     <div>
       <div class="card">
-        ${showQ ? `<div class="row"><b>第${s.qi + 1}問</b><span class="muted">/ 全${V.questions.length}問　${q.points}点</span></div>
+        ${showQ ? `<div class="row"><b>第${V.qn}問</b><span class="muted">/ 全${V.total}問　${q.points}点</span></div>
           <div class="qtext">${esc(q.text) || '<span class="muted">（問題文なし）</span>'}</div>
-          ${q.choices.map((c, i) => `<div class="opt ${i === q.answer ? "ok" : ""}"><span class="sw" style="background:${COLORS[i]}"></span><span class="tx">${esc(c)}${i === q.answer ? "　✔正解" : ""}</span>
-            <span class="bar"><i style="width:${(V.counts[i] / totalAns) * 100}%;background:${COLORS[i]}"></i></span><span class="ct">${V.counts[i]}</span></div>`).join("")}
+          ${V.perm.map((i, j) => `<div class="opt ${i === q.answer ? "ok" : ""}"><span class="sw" style="background:${COLORS[j]}"></span><span class="tx">${esc(q.choices[i])}${i === q.answer ? "　✔正解" : ""}</span>
+            <span class="bar"><i style="width:${(V.counts[i] / totalAns) * 100}%;background:${COLORS[j]}"></i></span><span class="ct">${V.counts[i]}</span></div>`).join("")}
           <div class="row" style="margin-top:10px"><span>回答 <b id="ansc">${V.answeredCount}</b> / 参加 ${joined().length}人</span>
           ${s.phase === "answering" && s.deadline ? `<span style="margin-left:auto" class="big-time" id="cd"></span>` : ""}</div>
           ${V.fastest ? `<div class="fast"><div class="label">速く正解した人（正解 ${V.fastest.count}人）</div>
@@ -389,9 +410,10 @@ function renderRun() {
         <select id="timer">${[0, 5, 10, 15, 20, 30, 45, 60].map((x) => `<option value="${x}" ${s.timer === x ? "selected" : ""}>${x ? x + "秒" : "なし（手動で締める）"}</option>`).join("")}</select>
       </div>
       <div class="card">
-        <div class="label">問題を選んで出す</div>
-        <div class="row"><select id="pick" style="flex:1;min-width:0">${V.questions.map((qq, i) => `<option value="${i}" ${i === Math.min(nextIndex(), V.questions.length - 1) ? "selected" : ""}>第${i + 1}問 ${esc(qq.text).slice(0, 24)}</option>`).join("")}</select>
-        <button class="b" id="pickgo" ${V.questions.length && s.phase !== "answering" ? "" : "disabled"}>出す</button></div>
+        <div class="row" style="margin-bottom:6px"><div class="label" style="flex:1;margin:0">出す順番</div>
+          <span class="seg" id="shuf"><button data-s="1" class="${s.shuffle !== false ? "on" : ""}">ランダム</button><button data-s="0" class="${s.shuffle === false ? "on" : ""}">作った順</button></span></div>
+        <div class="plist">${planRows()}</div>
+        <div class="row" style="margin-top:8px"><span class="hint" style="flex:1;margin:0">チェックを外した問題は出ません</span>${s.shuffle !== false ? `<button class="b mini" id="reshuf">並べ直す</button>` : ""}</div>
       </div>
       <div class="card">
         <div class="label">順位発表</div>
@@ -415,7 +437,10 @@ function renderRun() {
   if ($("lobby")) $("lobby").onclick = () => cmd("lobby");
   $("mode").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mode", { mode: b.dataset.m })));
   $("timer").onchange = (e) => cmd("timer", { sec: +e.target.value });
-  $("pickgo").onclick = () => cmd("showQuestion", { qi: +$("pick").value });
+  main.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => cmd("showQuestion", { qi: +b.dataset.go })));
+  main.querySelectorAll("[data-skip]").forEach((c) => (c.onchange = () => { c.blur(); cmd("skip", { qi: +c.dataset.skip, on: !c.checked }); }));
+  $("shuf").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("shuffle", { on: b.dataset.s === "1" })));
+  if ($("reshuf")) $("reshuf").onclick = () => cmd("reshuffle");
   $("topn").oninput = (e) => (topN = Math.max(1, Math.min(50, +e.target.value || 5)));
   $("topn").onchange = (e) => e.target.blur();
   $("topn").onkeydown = (e) => e.key === "Enter" && e.target.blur();
