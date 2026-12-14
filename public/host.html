@@ -90,6 +90,7 @@
   .prow .pt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .prow.off .pt, .prow.off .pn { color:#b8bcc3; text-decoration:line-through; }
   .prow.cur { background:#fff4f4; }
+  .xb { display:inline-block; padding:1px 8px; border-radius:999px; background:#f3a712; color:#fff; font-weight:800; font-size:12px; white-space:nowrap; }
   .fast { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
   .fast .fr { display:flex; gap:10px; align-items:baseline; padding:3px 0; }
   .fast .fn { width:1.4em; text-align:right; color:var(--sub); }
@@ -256,7 +257,7 @@ document.addEventListener("visibilitychange", () => {
   setTimeout(() => { if (pongAt < sent && ws && ws.readyState === 1) reconnectHost(); }, 3000);
 });
 function onMsg(m) {
-  if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); Sound.onState(V.state, clockOffset); autoSync(); render(); }
+  if (m.type === "host") { V = m.v; CFG = m.config; clockOffset = V.now - Date.now(); Sound.onState(V.state, clockOffset, V.questions[V.state.qi]?.bonus > 1); autoSync(); render(); }
   else if (m.type === "toast") toast(m.message);
   else if (m.type === "error") toast(m.message);
   else if (m.type === "preview") { preview = m; render(); }
@@ -384,6 +385,16 @@ function planRows() {
   }).join("") || '<div class="muted">問題がありません</div>';
 }
 
+// 特別問題（点数◯倍）。ふだんの流れには出ないので、好きなときにここから出す
+function bonusRows() {
+  const s = V.state, busy = s.phase === "answering";
+  return (V.bonus || []).map((b) => {
+    const q = V.questions[b.qi], cur = b.qi === s.qi && QPH.includes(s.phase);
+    return `<div class="prow ${cur ? "cur" : ""}"><span class="xb">${b.x}倍</span><span class="pt">${esc(q?.text || "（問題文なし）")}</span>
+      ${b.done ? '<span class="muted">済</span>' : cur ? '<span class="muted">出し中</span>' : `<button class="b mini" data-go="${b.qi}" ${busy ? "disabled" : ""}>出す</button>`}</div>`;
+  }).join("");
+}
+
 function renderRun() {
   const s = V.state, q = V.questions[s.qi];
   const [label, fn] = primaryAction();
@@ -395,7 +406,7 @@ function renderRun() {
   <div class="grid">
     <div>
       <div class="card">
-        ${showQ ? `<div class="row"><b>第${V.qn}問</b><span class="muted">/ 全${V.total}問　${q.points}点</span></div>
+        ${showQ ? `<div class="row"><b>第${V.qn}問</b><span class="muted">/ 全${V.total}問　${q.points}点</span>${q.bonus > 1 ? `<span class="xb">特別問題・点数${q.bonus}倍</span>` : ""}</div>
           <div class="qtext">${esc(q.text) || '<span class="muted">（問題文なし）</span>'}</div>
           ${V.perm.map((i, j) => `<div class="opt ${i === q.answer ? "ok" : ""}"><span class="sw" style="background:${COLORS[j]}"></span><span class="tx">${esc(q.choices[i])}${i === q.answer ? "　✔正解" : ""}</span>
             <span class="bar"><i style="width:${(V.counts[i] / totalAns) * 100}%;background:${COLORS[j]}"></i></span><span class="ct">${V.counts[i]}</span></div>`).join("")}
@@ -414,6 +425,7 @@ function renderRun() {
         ${canFinishEarly() ? `<button class="b danger hold" id="finish" style="margin-left:auto">長押しでクイズを終える</button>` : ""}
       </div>
       ${s.phase === "answering" && V.undoTo?.phase === "question" ? `<div class="hint" style="margin-top:6px">戻してもう一度回答スタートすると、答えた人も答え直しになります</div>` : ""}
+      ${V.bonus?.length ? `<div class="card" style="margin-top:16px"><div class="label">特別問題（好きなときに出す）</div><div class="plist">${bonusRows()}</div></div>` : ""}
     </div>
     <div>
       <div class="card">
@@ -492,7 +504,7 @@ function renderQuestions() {
     <div class="label">スプレッドシートから読み込む</div>
     <div class="hint">Googleスプレッドシートで <b>ファイル → 共有 → ウェブに公開 → CSV</b> を選んで出たURLを貼るか、表の範囲をコピーして下の欄に貼り付けてください。<br>
     列の順番: <code>種類</code> <code>問題文</code> <code>選択肢1〜4</code> <code>正解</code> <code>配点</code>
-    （種類=4択/3択/2択/○×、正解=番号か選択肢の文字、配点は空なら1000）
+    （種類=4択/3択/2択/○×、正解=番号か選択肢の文字、配点は空なら1000）。特別問題にするなら <code>特別</code> 列に「2倍」など
     <a href="/sample-questions.csv" download>見本のCSV</a></div>
     <div class="row" style="margin-top:10px"><span class="seg" id="cmode"><button data-m="add" class="${csvMode === "add" ? "on" : ""}">後ろに足す</button><button data-m="replace" class="${csvMode === "replace" ? "on" : ""}">置きかえる</button></span></div>
     <div class="row" style="margin-top:8px"><input type="url" id="url" placeholder="https://docs.google.com/spreadsheets/…/pub?output=csv" style="flex:1;min-width:0" value="${esc(localStorage.getItem("sheetUrl") || "")}"></div>
@@ -506,7 +518,7 @@ function renderQuestions() {
     <div class="label">${preview ? "確認中の内容（まだ読み込んでいません）" : `この枠で出す問題（${V.questions.length}問）`}</div>
     <table><tr><th>#</th><th>種類</th><th>問題文</th><th>選択肢</th><th>配点</th></tr>
     ${list.map((q, i) => `<tr><td>${i + 1}</td><td>${q.type === "ox" ? "○×" : q.type + "択"}</td><td>${esc(q.text)}</td>
-      <td>${q.choices.map((c, j) => (j === q.answer ? `<b>${esc(c)}✔</b>` : esc(c))).join(" / ")}</td><td>${q.points}</td></tr>`).join("")}</table>
+      <td>${q.choices.map((c, j) => (j === q.answer ? `<b>${esc(c)}✔</b>` : esc(c))).join(" / ")}</td><td>${q.points}${q.bonus > 1 ? ` <span class="xb">${q.bonus}倍</span>` : ""}</td></tr>`).join("")}</table>
   </div>`;
   const $ = (id) => document.getElementById(id);
   bindGroupPicker();
@@ -568,7 +580,7 @@ function renderNumbers() {
 // ---- 開発モード ----
 // 編集中の内容は devDraft に持つ（参加者の出入りで画面が描き直されても消えない）
 let devDraft = null, devScreen = "answering", devRoom = null;
-const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["rules", "ルール"], ["question", "問題"], ["answering", "回答"], ["ox", "○×"], ["correct", "正解"], ["wrong", "不正解"], ["ranking", "順位"], ["final", "最終結果"], ["end", "おつかれさま"], ["number", "数字"]];
+const PREVIEW_SCREENS = [["join", "参加"], ["lobby", "待機"], ["rules", "ルール"], ["question", "問題"], ["bonus", "特別問題"], ["answering", "回答"], ["ox", "○×"], ["correct", "正解"], ["wrong", "不正解"], ["ranking", "順位"], ["final", "最終結果"], ["end", "おつかれさま"], ["number", "数字"]];
 function draftStyle() { return makeConfig({ style: devDraft.style }).style; }
 function pushPreview() {
   const f = document.getElementById("pv");
@@ -615,7 +627,7 @@ function renderLook() {
   ${groups.map(([g, keys]) => `<div class="card"><div class="label">${g}</div><div class="devgrid">
     ${keys.map((k) => { const [label, , kind] = DEFAULT_STYLE[k]; return `<label>${esc(label)}</label><span class="row">${styleInput(k, kind, st[k])}${k in devDraft.style ? `<button class="b" data-def="${k}" style="padding:4px 10px">初期値</button>` : ""}</span>`; }).join("")}
   </div></div>`).join("")}
-  <div class="card"><div class="label">文言（空にすると初期値）　<code>{group}</code> 枠の名前　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{total}</code> 全問題数　<code>{rank}</code> 順位　<code>{score}</code> 点数</div><div class="devgrid">
+  <div class="card"><div class="label">文言（空にすると初期値）　<code>{group}</code> 枠の名前　<code>{name}</code> 名前　<code>{n}</code> 問題番号　<code>{total}</code> 全問題数　<code>{rank}</code> 順位　<code>{score}</code> 点数　<code>{x}</code> 特別問題の倍率</div><div class="devgrid">
     ${Object.entries(DEFAULT_TEXTS).map(([k, [label, def, kind]]) => `<label for="t-${k}">${esc(label)}</label>` + (kind === "multi"
       ? `<textarea id="t-${k}" data-t="${k}" rows="${def.split("\n").length}" placeholder="${esc(def)}" style="min-height:0;font-family:inherit;font-size:inherit">${esc(devDraft.texts?.[k] ?? "")}</textarea>`
       : `<input type="text" id="t-${k}" data-t="${k}" value="${esc(devDraft.texts?.[k] ?? "")}" placeholder="${esc(def)}">`)).join("")}
@@ -642,7 +654,7 @@ function renderLook() {
 // ---- 開発モード: 問題を作る ----
 // 編集中の問題は qDraft に持つ。「保存して反映」まで参加者には出ない
 const QTYPES = [["4", "4択"], ["3", "3択"], ["2", "2択"], ["ox", "○×"]];
-const eq = (text, type, c, answer, speed = false) => ({ text, type, c: [...c, "", "", "", ""].slice(0, 4), answer, points: 1000, speed });
+const eq = (text, type, c, answer, speed = false) => ({ text, type, c: [...c, "", "", "", ""].slice(0, 4), answer, points: 1000, speed, bonus: 1 });
 const QUIZ_TEMPLATES = [
   ["4択クイズ 5問", [
     eq("日本でいちばん高い山は？", "4", ["富士山", "北岳", "奥穂高岳", "槍ヶ岳"], 0),
@@ -664,9 +676,9 @@ const QUIZ_TEMPLATES = [
 let gDrafts = null, qGroup = "", qDraft = null, qRoom = null, qSel = 0, qScreen = "answering";
 const QSCREENS = [["question", "問題"], ["answering", "回答"], ["correct", "正解"], ["wrong", "不正解"]];
 const toEdit = (q) => ({ text: q.text || "", type: q.type === "ox" ? "ox" : String(Math.min(4, Math.max(2, q.choices.length))),
-  c: q.type === "ox" ? ["", "", "", ""] : [0, 1, 2, 3].map((i) => q.choices[i] || ""), answer: q.answer, points: q.points || 1000, speed: !!q.speed });
+  c: q.type === "ox" ? ["", "", "", ""] : [0, 1, 2, 3].map((i) => q.choices[i] || ""), answer: q.answer, points: q.points || 1000, speed: !!q.speed, bonus: q.bonus > 1 ? q.bonus : 1 });
 const choicesOf = (e) => (e.type === "ox" ? ["○", "×"] : e.c.slice(0, +e.type).map((c) => c.trim()));
-const toSave = (e) => ({ text: e.text.trim(), type: e.type, choices: choicesOf(e), answer: e.answer, points: Math.round(+e.points) > 0 ? Math.round(+e.points) : 1000, speed: !!e.speed });
+const toSave = (e) => ({ text: e.text.trim(), type: e.type, choices: choicesOf(e), answer: e.answer, points: Math.round(+e.points) > 0 ? Math.round(+e.points) : 1000, speed: !!e.speed, ...(e.bonus > 1 ? { bonus: Math.min(100, Math.round(e.bonus)) } : {}) });
 function qProblem(e) {
   const ch = choicesOf(e), i = ch.findIndex((c) => !c);
   if (i >= 0) return `選択肢${i + 1}が空です`;
@@ -676,7 +688,7 @@ function qProblem(e) {
 function previewQ() {
   const e = qDraft && qDraft[qSel];
   if (!e) return null;
-  return { n: qSel + 1, total: qDraft.length, text: e.text.trim() || "（問題文）", type: e.type === "ox" ? "ox" : "choice", choices: choicesOf(e).map((c, i) => c || `選択肢${i + 1}`), answer: e.answer };
+  return { n: qSel + 1, total: qDraft.length, text: e.text.trim() || "（問題文）", type: e.type === "ox" ? "ox" : "choice", choices: choicesOf(e).map((c, i) => c || `選択肢${i + 1}`), answer: e.answer, ...(e.bonus > 1 ? { bonus: e.bonus } : {}) };
 }
 const gDirty = (g) => !!(gDrafts && gDrafts[g.id] && JSON.stringify(gDrafts[g.id].map(toSave)) !== normQs(g.questions));
 const qDirty = () => REG.groups.some(gDirty);
@@ -760,7 +772,7 @@ function drawQList(scroll) {
   list.innerHTML = qDraft.map((e, qi) => {
     const ch = e.type === "ox" ? ["○", "×"] : e.c.slice(0, +e.type);
     return `<div class="card qcard ${qi === qSel ? "sel" : ""}" data-q="${qi}">
-      <div class="row"><b>第${qi + 1}問</b>
+      <div class="row"><b>第${qi + 1}問</b>${e.bonus > 1 ? `<span class="xb">${e.bonus}倍</span>` : ""}
         <span class="seg">${QTYPES.map(([t, l]) => `<button data-type="${t}" class="${e.type === t ? "on" : ""}">${l}</button>`).join("")}</span>
         ${REG.groups.length > 1 ? `<select class="mvg" data-mvg title="別の枠に移す"><option value="">別の枠へ移す…</option>${REG.groups.filter((x) => x.id !== qGroup).map((x) => `<option value="${x.id}">→ ${esc(x.name)}</option>`).join("")}</select>` : ""}
         <span style="margin-left:auto" class="row">
@@ -774,6 +786,9 @@ function drawQList(scroll) {
           `<div class="hint">正解の選択肢の ✔ を押してください</div>`}
       <div class="row" style="margin-top:8px"><label class="row" style="gap:4px"><input type="number" data-f="points" value="${esc(e.points)}" min="1" step="100" style="width:90px">点</label>
         <span class="muted">正解した人だけ。速く押すほど高く、制限時間ギリギリで半分</span></div>
+      <div class="row" style="margin-top:8px"><label class="row" style="gap:6px"><input type="checkbox" data-f="isbonus" ${e.bonus > 1 ? "checked" : ""}>特別問題にする</label>
+        ${e.bonus > 1 ? `<label class="row" style="gap:4px">点数 <input type="number" data-f="bonus" value="${esc(e.bonus)}" min="2" max="100" step="1" style="width:70px"> 倍</label>
+        <span class="muted">ふだんの順番には出ません。進行タブの「特別問題」から好きなときに出します</span>` : ""}</div>
     </div>`;
   }).join("") || `<div class="card muted">まだ問題がありません。上のお手本か「＋ 問題を足す」から始めてください。</div>`;
   list.querySelectorAll(".qcard").forEach((card) => {
@@ -795,6 +810,12 @@ function drawQList(scroll) {
     card.querySelector('[data-f="text"]').oninput = (ev) => { e.text = ev.target.value; changed(); };
     card.querySelectorAll("[data-c]").forEach((i) => (i.oninput = () => { e.c[+i.dataset.c] = i.value; changed(); }));
     card.querySelector('[data-f="points"]').oninput = (ev) => { e.points = ev.target.value; markQDirty(); };
+    card.querySelector('[data-f="isbonus"]').onchange = (ev) => { e.bonus = ev.target.checked ? 2 : 1; qSel = qi; drawQList(); };
+    const bx = card.querySelector('[data-f="bonus"]');
+    if (bx) {
+      bx.oninput = () => { const v = Math.round(+bx.value); if (v >= 2) { e.bonus = Math.min(100, v); const tag = card.querySelector(".xb"); if (tag) tag.textContent = e.bonus + "倍"; changed(); } };
+      bx.onchange = () => { bx.value = e.bonus; bx.blur(); };
+    }
   });
   if (scroll) list.querySelector(".qcard.sel")?.scrollIntoView({ behavior: "smooth", block: "center" });
   pushPreview(); markQDirty();

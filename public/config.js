@@ -1,5 +1,5 @@
 // 参加者スマホの文言と見た目の初期値。開発モードで上書きできる。
-// {group} {name} {n} {total} {rank} {score} はどの文言でも自動で置きかわる
+// {group} {name} {n} {total} {rank} {score} {x} はどの文言でも自動で置きかわる（{x}=特別問題の倍率）
 window.DEFAULT_TEXTS = {
   title: ["タイトル", "{group}クイズ"],
   joinLead: ["参加画面の説明", "名前を入れて参加してね"],
@@ -16,6 +16,7 @@ window.DEFAULT_TEXTS = {
   rulesBody: ["ルール説明：本文（1行に1つ）", "正解すると点数ゲット\n速く答えるほど高得点\n押したら答えは変えられません\n同点なら速く答えた人が上", "multi"],
   questionLabel: ["問題番号", "第{n}問 / 全{total}問"],
   listen: ["問題を聞く画面", "問題をよく聞いてね"],
+  bonus: ["特別問題の印（{x}=倍率）", "点数{x}倍！"],
   answered: ["回答後", "回答しました"],
   closed: ["締め切り", "締め切り！"],
   noAnswer: ["未回答のとき", "未回答"],

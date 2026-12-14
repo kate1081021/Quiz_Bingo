@@ -57,6 +57,10 @@
   .rules li { display:flex; gap:12px; align-items:flex-start; padding:14px 16px; border-radius:min(var(--r), 18px); background:color-mix(in srgb, var(--text) 5%, transparent); font-size:1.1em; font-weight:700; line-height:1.45; }
   .rules .n { flex:none; width:1.7em; height:1.7em; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:.85em; font-weight:900; }
   .fit { white-space:nowrap; max-width:100%; }
+  .bonus { display:inline-block; padding:12px 26px; border-radius:max(var(--r), 14px); background:var(--c3); color:#fff; font-weight:900; font-size:calc(1.9em * var(--fh)); box-shadow:0 calc(5px * var(--sh)) 0 rgba(0,0,0,.2); animation:pop .7s cubic-bezier(.2,1.6,.4,1) both, wob 1.6s ease-in-out .7s infinite; }
+  .bonus.s { font-size:.85em; padding:3px 12px; margin-right:6px; box-shadow:none; animation:none; vertical-align:1px; }
+  @keyframes pop { from { transform:scale(.2) rotate(-8deg); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes wob { 0%,100% { transform:none; } 50% { transform:scale(1.06) rotate(-2deg); } }
   .err { color:var(--good); font-size:.9em; min-height:1.2em; }
 </style>
 </head>
@@ -83,7 +87,7 @@ let ws, retry = 0, timerIv = null;
 const $app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // 文言の {group} {name} {n} {total} {rank} {score} は、どの欄でも今の状態で置きかえる
-const ctx = (v) => ({ group: GROUP, name: ME?.name ?? pendingName ?? "", n: S?.qn ?? "", total: S?.total ?? "", rank: ME?.rank ?? "", score: ME?.score ?? 0, ...v });
+const ctx = (v) => ({ group: GROUP, name: ME?.name ?? pendingName ?? "", n: S?.qn ?? "", total: S?.total ?? "", rank: ME?.rank ?? "", score: ME?.score ?? 0, x: S?.q?.bonus ?? 2, ...v });
 // 名前が「○○さん」のときに「○○さんさん」にならないように
 const fillText = (str, v) => { const c = ctx(v); return fill(/さん$/.test(c.name || "") ? String(str).replace(/\{name\}さん/g, "{name}") : str, c); };
 const t = (k, v) => esc(fillText(T[k], v));
@@ -216,7 +220,7 @@ function draw() {
 
 // 問題の途中で参加した人: その問題の答えは関係ないので、待機画面と同じあいさつだけ出す
 function lateScreen() {
-  $app.innerHTML = `<div class="center"><div class="big fit" style="font-size:calc(1.6em * var(--fh))">${t("joined", { name: ME.name })}</div>${S.qn < S.total ? `<div class="sub">${t("lateNext")}</div>` : ""}</div>`;
+  $app.innerHTML = `<div class="center"><div class="big fit" style="font-size:calc(1.6em * var(--fh))">${t("joined", { name: ME.name })}</div>${(S.qn < S.total || S.more) ? `<div class="sub">${t("lateNext")}</div>` : ""}</div>`;
 }
 
 function choiceHtml(i, label, cls = "") {
@@ -226,11 +230,13 @@ function choiceHtml(i, label, cls = "") {
 function renderGame() {
   const s = S, me = ME, q = s.q;
   const qLabel = t("questionLabel", { n: s.qn, total: s.total });
+  // 特別問題（点数◯倍）の印。問題を出したときは大きく、回答中は小さく
+  const bonus = (small) => (q?.bonus > 1 ? `<span class="bonus${small ? " s" : " fit"}">${t("bonus", { x: q.bonus })}</span>` : "");
   switch (s.phase) {
     case "lobby":
       // クイズの途中で待機に戻したときは、もう参加している人に「参加OK」は出さない
-      if (s.qn > 0 && !justJoined) { $app.innerHTML = `<div class="center"><div class="big fit" style="font-size:calc(1.5em * var(--fh))">${t(s.qn < s.total ? "waitingNext" : "waitingEnd")}</div></div>`; return; }
-      $app.innerHTML = `<div class="center"><div class="big fit" style="font-size:calc(1.6em * var(--fh))">${t("joined", { name: me.name })}</div><div class="sub">${t(s.qn === 0 ? "waiting" : s.qn < s.total ? "waitingNext" : "waitingEnd")}</div></div>`;
+      if (s.qn > 0 && !justJoined) { $app.innerHTML = `<div class="center"><div class="big fit" style="font-size:calc(1.5em * var(--fh))">${t((s.qn < s.total || s.more) ? "waitingNext" : "waitingEnd")}</div></div>`; return; }
+      $app.innerHTML = `<div class="center"><div class="big fit" style="font-size:calc(1.6em * var(--fh))">${t("joined", { name: me.name })}</div><div class="sub">${t(s.qn === 0 ? "waiting" : (s.qn < s.total || s.more) ? "waitingNext" : "waitingEnd")}</div></div>`;
       return;
     case "rules": {
       const lines = String(T.rulesBody).split(/\n/).map((l) => l.trim()).filter(Boolean);
@@ -239,7 +245,7 @@ function renderGame() {
       return;
     }
     case "question":
-      $app.innerHTML = `<div class="center"><div class="sub" style="font-weight:700">${qLabel}</div>` +
+      $app.innerHTML = `<div class="center">${bonus()}<div class="sub" style="font-weight:700">${qLabel}</div>` +
         (s.mode === "full" && q.text ? `<div class="qtext">${esc(q.text)}</div>` : `<div class="big fit" style="font-size:calc(1.5em * var(--fh))">${t("listen")}</div>`) + `</div>`;
       return;
     case "answering": {
@@ -248,7 +254,7 @@ function renderGame() {
         $app.innerHTML = `<div class="center"><div class="sub">${t("answered")}</div>${pill(q, answered)}</div>`;
         return;
       }
-      const top = s.mode === "full" && q.text ? `<div class="top">${qLabel}　${esc(q.text)}</div>` : `<div class="top">${qLabel}</div>`;
+      const top = s.mode === "full" && q.text ? `<div class="top">${bonus(true)}${qLabel}　${esc(q.text)}</div>` : `<div class="top">${bonus(true)}${qLabel}</div>`;
       const timer = s.deadline ? `<div class="timer"><i id="tb"></i></div>` : "";
       const ox = q.type === "ox";
       $app.innerHTML = top + timer + `<div class="choices ${ox ? "ox" : ""}">${q.choices.map((c, i) => choiceHtml(i, c)).join("")}</div>`;
@@ -343,6 +349,7 @@ function sampleState(screen, q) {
     case "rules": return { s: { ...base, phase: "rules", qn: 0 }, me };
     case "question": return { s: { ...base, phase: "question" }, me };
     case "answering": return { s: { ...base, phase: "answering", deadline: Date.now() + 12000, span: 20000 }, me };
+    case "bonus": return { s: { ...base, phase: "question", q: { ...SAMPLE_Q, bonus: 2 } }, me };
     case "ox": return { s: { ...base, phase: "answering", q: { type: "ox", text: "タコの足は10本である", choices: ["○", "×"] } }, me };
     case "correct": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 2 } };
     case "wrong": return { s: { ...base, phase: "reveal", correct: 2 }, me: { ...me, answer: 0 } };

@@ -40,6 +40,9 @@ export function shuffled(arr) {
   return a;
 }
 
+// 特別問題（点数◯倍）。ふだんの流れ（出す順番）には入らず、主催が好きなときに出す
+export const isBonus = (q) => !!q && q.bonus > 1;
+
 // その時点の第何問か（答え合わせした問題の数＋1）
 export function dispNum(st) {
   if (st.qi < 0) return 0;
@@ -273,7 +276,8 @@ export class Room extends DurableObject {
         if (!a || a.c !== q.answer) continue;
         r.correct++;
         // 全問共通: 正解した人だけ、押すのが速いほど高得点（すぐ=配点、制限時間ギリギリ=配点の半分）
-        r.score += Math.round(q.points * (1 - 0.5 * Math.min(a.t, limit) / limit));
+        // 特別問題は点数が◯倍
+        r.score += Math.round(q.points * (1 - 0.5 * Math.min(a.t, limit) / limit)) * (isBonus(q) ? q.bonus : 1);
       }
     }
     const order = [...res.entries()].sort((x, y) => y[1].score - x[1].score || y[1].correct - x[1].correct || x[1].time - y[1].time);
@@ -303,10 +307,10 @@ export class Room extends DurableObject {
     return out;
   }
 
-  // 出す問題（出さない問題は除く。ただし今の問題と答え合わせ済みの問題は数に入れる）
+  // 出す問題（出さない問題・まだ出していない特別問題は除く。ただし今の問題と答え合わせ済みの問題は数に入れる）
   playList() {
     const s = this.state, sk = this.skippedSet();
-    return (s.order || []).filter((i) => !sk.has(i) || s.revealed[i] || i === s.qi);
+    return (s.order || []).filter((i) => (!sk.has(i) && !isBonus(this.questions[i])) || s.revealed[i] || i === s.qi);
   }
 
   // 次に出す問題: 今の問題がまだ答え合わせ前ならもう一度それ、でなければ順番で次のまだの問題
@@ -314,7 +318,7 @@ export class Room extends DurableObject {
     const s = this.state;
     if (s.qi >= 0 && !s.revealed[s.qi] && !this.skippedSet().has(s.qi)) return s.qi;
     const sk = this.skippedSet();
-    const n = (s.order || []).find((i) => !sk.has(i) && !s.revealed[i] && i !== s.qi);
+    const n = (s.order || []).find((i) => !sk.has(i) && !isBonus(this.questions[i]) && !s.revealed[i] && i !== s.qi);
     return n ?? -1;
   }
 
@@ -348,10 +352,13 @@ export class Room extends DurableObject {
     const out = { phase: s.phase, mode: s.mode, qi: s.qi, qn: dispNum(s), total: this.playList().length, deadline: s.deadline, span: s.deadline ? s.deadline - s.openedAt : 0, now: Date.now() };
     if (q && ["question", "answering", "closed", "reveal"].includes(s.phase)) {
       out.q = { text: q.text, type: q.type };
+      if (isBonus(q)) out.q.bonus = q.bonus;
       const perm = this.permOf(s.qi);
       if (s.phase !== "question") out.q.choices = perm.map((i) => q.choices[i]);
       if (s.phase === "reveal") out.correct = perm.indexOf(q.answer);
     }
+    // まだ出していない特別問題がある（全問おわっても「結果発表まで」にしない）
+    if (this.questions.some((x, i) => isBonus(x) && !s.revealed[i] && i !== s.qi)) out.more = true;
     return out;
   }
 
@@ -438,7 +445,9 @@ export class Room extends DurableObject {
       // 進行用: 今の問題の選択肢の並び（スマホと同じ）・第何問・次の問題・出す順番の一覧
       perm: s.qi >= 0 ? this.permOf(s.qi) : [], qn: dispNum(s), total: this.playList().length,
       next, nextNum: next < 0 ? 0 : dispNum({ ...s, qi: next }),
-      plan: (s.order || []).map((qi) => ({ qi, skip: sk.has(qi), done: !!s.revealed[qi] })),
+      plan: (s.order || []).filter((qi) => !isBonus(this.questions[qi])).map((qi) => ({ qi, skip: sk.has(qi), done: !!s.revealed[qi] })),
+      // 特別問題（作った順）。好きなときに「出す」
+      bonus: this.questions.map((q, qi) => (isBonus(q) ? { qi, x: q.bonus, done: !!s.revealed[qi] } : null)).filter(Boolean),
     };
   }
 
