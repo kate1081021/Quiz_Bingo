@@ -78,13 +78,16 @@ let ws, retry = 0, timerIv = null;
 
 const $app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// 文言の {group} {name} {n} {total} {rank} {score} は、どの欄でも今の状態で置きかえる
+const ctx = (v) => ({ group: GROUP, name: ME?.name ?? pendingName ?? "", n: S?.qn ?? "", total: S?.total ?? "", rank: ME?.rank ?? "", score: ME?.score ?? 0, ...v });
 // 名前が「○○さん」のときに「○○さんさん」にならないように
-const t = (k, v) => esc(fill(v && /さん$/.test(v.name || "") ? String(T[k]).replace(/\{name\}さん/g, "{name}") : T[k], { group: GROUP, ...v }));
+const fillText = (str, v) => { const c = ctx(v); return fill(/さん$/.test(c.name || "") ? String(str).replace(/\{name\}さん/g, "{name}") : str, c); };
+const t = (k, v) => esc(fillText(T[k], v));
 
 function applyStyle() {
   applyLook(cfg.style);
   document.querySelector('meta[name="theme-color"]').content = cfg.style.bg;
-  document.title = fill(T.title, { group: GROUP });
+  document.title = fillText(T.title);
 }
 
 async function connect() {
@@ -212,7 +215,7 @@ function renderGame() {
     case "rules": {
       const lines = String(T.rulesBody).split(/\n/).map((l) => l.trim()).filter(Boolean);
       $app.innerHTML = `<div class="center"><h1>${t("rulesTitle")}</h1>
-        <ol class="rules">${lines.map((l, i) => `<li><span class="n">${i + 1}</span><span>${esc(fill(l, { group: GROUP, name: me.name }))}</span></li>`).join("")}</ol></div>`;
+        <ol class="rules">${lines.map((l, i) => `<li><span class="n">${i + 1}</span><span>${esc(fillText(l))}</span></li>`).join("")}</ol></div>`;
       return;
     }
     case "question":
