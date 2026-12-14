@@ -586,7 +586,7 @@ function setStyle(k, v) {
 function markDirty() { const el = document.getElementById("dirty"); if (el) el.style.visibility = devDirty() ? "visible" : "hidden"; }
 function styleInput(k, kind, val) {
   if (kind === "color") return `<input type="color" data-s="${k}" value="${esc(val)}">`;
-  if (kind === "size") return `<input type="range" data-s="${k}" min="0.8" max="1.4" step="0.05" value="${esc(val)}" style="width:160px"> <span class="muted" id="sz">${(+val).toFixed(2)}倍</span>`;
+  if (kind === "size") return `<input type="range" data-s="${k}" min="${k === "head" ? 0.5 : 0.8}" max="${k === "head" ? 1.5 : 1.4}" step="0.05" value="${esc(val)}" style="width:160px"> <span class="muted" id="sz-${k}">${(+val).toFixed(2)}倍</span>`;
   const opts = kind === "font" ? Object.fromEntries(Object.entries(FONTS).map(([id, f]) => [id, f[0]])) : kind === "pattern" ? PATTERNS : kind === "radius" ? RADII : { on: "あり", off: "なし" };
   return `<select data-s="${k}">${Object.entries(opts).map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
@@ -602,7 +602,7 @@ function renderLook() {
   if (!devDraft || devRoom !== room) { devDraft = JSON.parse(JSON.stringify({ texts: CFG.texts || {}, style: CFG.style || {} })); devRoom = room; }
   const st = draftStyle();
   for (const id in FONTS) loadFont(id);
-  const groups = [["文字", ["fontFamily", "font", "text", "sub"]], ["背景", ["bg", "pattern"]], ["ボタン", ["accent", "c1", "c2", "c3", "c4", "radius", "shadow"]], ["答え合わせ", ["good", "bad"]]];
+  const groups = [["文字", ["fontFamily", "font", "head", "text", "sub"]], ["背景", ["bg", "pattern"]], ["ボタン", ["accent", "c1", "c2", "c3", "c4", "radius", "shadow"]], ["答え合わせ", ["good", "bad"]]];
   main.innerHTML = `
   <div class="devwrap">
   <div>
@@ -628,8 +628,8 @@ function renderLook() {
       <button class="b primary" id="save" style="width:auto;padding:12px 30px;font-size:16px">保存して反映</button></div>
     <div class="hint" id="dirty" style="text-align:center;margin-top:6px;visibility:${devDirty() ? "visible" : "hidden"}">まだ保存していません（参加者のスマホはそのまま）</div>
   </div></div>`;
-  main.querySelectorAll("[data-theme]").forEach((b) => (b.onclick = () => { const size = devDraft.style.font; devDraft.style = {}; const next = { ...THEMES[b.dataset.theme].style, ...(size ? { font: size } : {}) }; for (const k in next) setStyle(k, next[k]); renderDev(); }));
-  main.querySelectorAll("[data-s]").forEach((i) => (i.oninput = () => { setStyle(i.dataset.s, i.value); if (i.dataset.s === "font") document.getElementById("sz").textContent = (+i.value).toFixed(2) + "倍"; }));
+  main.querySelectorAll("[data-theme]").forEach((b) => (b.onclick = () => { const keep = Object.fromEntries(["font", "head"].filter((k) => devDraft.style[k]).map((k) => [k, devDraft.style[k]])); devDraft.style = {}; const next = { ...THEMES[b.dataset.theme].style, ...keep }; for (const k in next) setStyle(k, next[k]); renderDev(); }));
+  main.querySelectorAll("[data-s]").forEach((i) => (i.oninput = () => { setStyle(i.dataset.s, i.value); const sz = document.getElementById("sz-" + i.dataset.s); if (sz) sz.textContent = (+i.value).toFixed(2) + "倍"; }));
   main.querySelectorAll("[data-def]").forEach((b) => (b.onclick = () => { delete devDraft.style[b.dataset.def]; pushPreview(); renderDev(); }));
   main.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { if (i.value.trim() === "") delete devDraft.texts[i.dataset.t]; else devDraft.texts[i.dataset.t] = i.value; pushPreview(); markDirty(); }));
   main.querySelectorAll("[data-scr]").forEach((b) => (b.onclick = () => { devScreen = b.dataset.scr; main.querySelectorAll("[data-scr]").forEach((x) => x.classList.toggle("on", x === b)); pushPreview(); }));
