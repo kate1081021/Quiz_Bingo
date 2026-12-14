@@ -43,6 +43,8 @@ window.DEFAULT_STYLE = {
   head: ["見出しの大きさ", "1", "size"],
   bg: ["背景の色", "#ffffff", "color"],
   pattern: ["背景の模様", "geo", "pattern"],
+  patternDepth: ["模様の濃さ", "1", "size"],
+  patternContrast: ["模様のコントラスト（幾何学）", "1", "size"],
   text: ["文字の色", "#2b2f36", "color"],
   sub: ["うすい文字の色", "#8a8f98", "color"],
   accent: ["メインの色（参加ボタンなど）", "#16a3dc", "color"],
@@ -89,6 +91,8 @@ window.applyLook = function (st, doc = document) {
   for (const k of ["bg", "text", "sub", "accent", "c1", "c2", "c3", "c4", "good", "bad"]) r.setProperty("--" + k, st[k]);
   r.setProperty("--f", parseFloat(st.font) || 1);
   r.setProperty("--fh", parseFloat(st.head) || 1);
+  r.setProperty("--pc", isNaN(parseFloat(st.patternContrast)) ? 1 : parseFloat(st.patternContrast));
+  r.setProperty("--pd", isNaN(parseFloat(st.patternDepth)) ? 1 : parseFloat(st.patternDepth));
   r.setProperty("--r", (parseFloat(st.radius) || 0) + "px");
   r.setProperty("--sh", st.shadow === "off" ? "0" : "1");
   const f = FONTS[st.fontFamily] || FONTS.lineseed;
