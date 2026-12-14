@@ -41,7 +41,7 @@ window.DEFAULT_STYLE = {
   fontFamily: ["文字の種類（フォント）", "lineseed", "font"],
   font: ["文字の大きさ（倍率）", "1", "size"],
   bg: ["背景の色", "#ffffff", "color"],
-  pattern: ["背景の模様", "dots", "pattern"],
+  pattern: ["背景の模様", "geo", "pattern"],
   text: ["文字の色", "#2b2f36", "color"],
   sub: ["うすい文字の色", "#8a8f98", "color"],
   accent: ["メインの色（参加ボタンなど）", "#16a3dc", "color"],
@@ -68,7 +68,7 @@ window.FONTS = {
   system: ["スマホの標準", "", ""],
 };
 
-window.PATTERNS = { none: "なし", dots: "水玉", stripe: "ななめ線", grid: "方眼" };
+window.PATTERNS = { none: "なし", geo: "幾何学", dots: "水玉", stripe: "ななめ線", grid: "方眼" };
 window.RADII = { "6": "ほぼ四角", "12": "少し丸", "20": "丸", "40": "まんまる" };
 
 // 色テーマのプリセット。開発モードで1タップで当てられる
